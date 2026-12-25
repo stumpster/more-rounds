@@ -6,6 +6,7 @@ import { chainLine } from '../shared/slab.js';
 import { normalizeMap, solidsAt, hazardAt, pitAt } from '../shared/world.js';
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { tension } = await import('../public/music.js');
+import { markFor } from '../public/marks.js';
 import { fileURLToPath } from 'node:url';
 
 let seed = 7;
@@ -425,6 +426,24 @@ const tests = {
     lose(); assert.equal(g.phase, 'pick'); assert.equal(a.offers, null); assert.equal(c.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'bot took all three');
     g.pick(b, 0); assert(b.offers?.length === 4); g.pick(b, 0); assert(b.offers); run(g, 60 * 80); assert.equal(b.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'timeout fills the rest');
     const e = new Game(reg, { random }); e.addPlayer('A'); const l = e.addPlayer('B'); e.configure({ toWin: 1 }); e.start(); run(e, 125); e.damage(l, 999); run(e, 115); assert.equal(e.phase, 'matchEnd');
+  },
+  'card marks: piece, ready combo, ready mythic'() {
+    const cat = Object.fromEntries(reg.cards), at = (id, owned) => markFor(id, owned, cat);
+    assert.equal(at('slow-mend', ['leech']), null);
+    assert.deepEqual(at('rubber-rounds', []), { mythic: false, ready: false, partners: [] });
+    assert.deepEqual(at('rubber-rounds', ['powder-keg']), { mythic: false, ready: true, partners: ['powder-keg'] });
+    assert.deepEqual(at('venom', ['leech', 'cold-snap']).partners.sort(), ['cold-snap', 'leech']);
+    assert.equal(at('rubber-rounds', ['rubber-rounds', 'powder-keg']), null, 'a second copy unlocks nothing');
+    assert.deepEqual(at('trick-shot', ['rubber-rounds', 'flat-shot']), { mythic: true, ready: false, partners: [] });
+    const own = ['powder-keg', 'rubber-rounds', 'flat-shot', 'chain-reaction'];
+    assert.deepEqual(at('trick-shot', own), { mythic: true, ready: true, partners: ['chain-reaction'] });
+    assert.deepEqual(markFor('x', ['x'], { x: { requires: [] }, y: { requires: ['x', 'x'], rarity: 'combo' } }), { mythic: false, ready: true, partners: ['x'] });
+    // The mark must agree with what the server really does.
+    for (const m of [...reg.cards.values()].filter((c) => c.rarity === 'mythic')) {
+      const list = parts(m.id), lastCard = list.at(-1), { g, a } = duel(); a.cards = list.slice(0, -1);
+      assert(at(lastCard, a.cards).ready && at(lastCard, a.cards).mythic, m.id);
+      g.phase = 'pick'; a.offers = [lastCard]; g.pick(a, 0); assert(a.cards.includes(m.id));
+    }
   },
   'hazards: saw and spikes hurt, bumper only bounces, shield blocks damage, fan lifts'() {
     let d = duel(); rig(d.g, { hazards: [{ type: 'saw', x: 380, y: 800 }] }); run(d.g, 2); assert.equal(d.a.hp, 70); assert(d.a.vx > 0);

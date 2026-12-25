@@ -2,6 +2,7 @@ import { TICK, BTN, newBody, copyBody, stepPlayer } from '/shared/physics.js';
 import { solidsAt, carry, pitAt } from '/shared/world.js';
 import { draw, effect, clearEffects, screenToWorld } from './render.js';
 import { play, unlock, toggleMute, muted } from './audio.js';
+import { markFor } from './marks.js';
 import { setLevel, tension, toggleMusic } from './music.js';
 
 const $ = (id) => document.getElementById(id);
@@ -251,9 +252,6 @@ function choose(i) {
   offers = null;
 }
 
-/** Could this card still lead to a combo the player does not have? */
-const buildsCombo = (id, owned) => Object.entries(catalog).some(([combo, c]) => c.requires.includes(id) && !owned.includes(combo));
-
 const mythicOf = (id) => catalog[state.mythics.find((m) => m.player === id)?.card];
 
 function refreshUI() {
@@ -311,7 +309,14 @@ function refreshUI() {
       for (const s of c.stats) ul.append(el('li', s[0] === '-' ? 'down' : 'up', s));
       b.append(top, el('b', '', c.name), el('span', 'desc', c.desc));
       if (c.requires.length) b.append(el('span', 'needs', c.requires.map((r) => catalog[r]?.name ?? r).join(' + ')));
-      if (buildsCombo(id, me.cards)) b.append(el('span', c.requires.length ? 'builds mythic-name' : 'builds', c.requires.length ? 'Mythic piece' : 'Combo piece'));
+      const mark = markFor(id, me.cards, catalog);
+      if (mark) {
+        const names = mark.partners.map((r) => catalog[r]?.name ?? r).join(', ');
+        const text = !mark.ready ? (mark.mythic ? 'Mythic piece' : 'Combo piece')
+          : mark.mythic ? `Unlocks a mythic with ${names}` : `Combos with ${names}`;
+        b.append(el('span', `builds${mark.mythic ? ' mythic-name' : ''}${mark.ready ? ' ready' : ''}`, text));
+        if (mark.ready) b.classList.add(mark.mythic ? 'mythic-ready' : 'combo-ready');
+      }
       b.append(ul);
       b.onclick = () => choose(i);
       return b;

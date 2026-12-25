@@ -62,6 +62,12 @@ button:disabled { opacity: .45; cursor: default; }
 .card.combo { border-color: var(--r); }
 .card .builds { color: #ff8fc0; font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .card .builds::before { content: ''; width: 7px; height: 7px; background: currentColor; transform: rotate(45deg); }
+/* You already own the other half */
+.card .builds.ready { align-self: flex-start; background: #ff8fc0; color: #2b0d1b; font-weight: 700; padding: 4px 9px; border-radius: 6px; line-height: 1.25; }
+.card .builds.ready.mythic-name { background: #ffcf5c; color: #2e2000; }
+.card .builds.ready::before { flex: none; }
+.card.combo-ready { border-color: #ff8fc0; }
+.card.mythic-ready { border-color: #ffcf5c; box-shadow: 0 0 26px #ffcf5c59; }
 .mythic-name, .card .builds.mythic-name { color: #ffcf5c; }
 .card .needs { color: var(--r); font-size: 13px; }
 @media (max-width: 720px) { .card { width: min(100%, 340px); min-height: 0; } #picks { justify-content: flex-start; } }
