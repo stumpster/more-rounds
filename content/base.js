@@ -8,7 +8,7 @@ export const BASE_STATS = {
   regen: 0,          // hp per second
   lives: 0,          // extra lives per round
   // gun
-  damage: 35, bulletSpeed: 1000, bulletGravity: 900, bulletSize: 6,
+  damage: 28, bulletSpeed: 1000, bulletGravity: 900, bulletSize: 6,
   fireCooldown: 0.3, ammo: 3, reloadTime: 1.5,
   pellets: 1, burst: 1, spread: 0,       // spread in radians
   knockback: 1, bounces: 0,
@@ -41,7 +41,7 @@ export const RULES = {
   countdownSeconds: 2,
   roundEndSeconds: 1.8,
   suddenDeathAfter: 60,   // seconds; then the pit rises and swallows the level
-  friendlyFire: 1,        // 1 = your own bullets can hit you once they have left you
+  friendlyFire: 1,        // 1 = shots can hit you once they have left you, and shots and blasts hurt teammates; also a lobby setting
   maxShieldBounces: 2,    // a shot that has bounced off this many shields is destroyed by the next
   pitDamage: 20,
   roofDamage: 20,         // for touching the top of the screen

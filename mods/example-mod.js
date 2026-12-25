@@ -12,7 +12,7 @@ export default function (api) {
     apply(stats) {},
     hooks: {
       onDeath({ game, player }) {
-        game.blast(player.x, player.y, 230, 60, player, { knock: 2 });
+        game.blast(player.x, player.y, 260, 75, player, { knock: 2 });
       },
     },
   });

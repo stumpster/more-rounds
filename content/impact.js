@@ -51,12 +51,12 @@ export default function (api) {
       victim.vy = Math.min(victim.vy, -160);
     } } });
   api.card({ id: 'black-ice', name: 'Black Ice', desc: 'Mind your step. They will not.', unique: true,
-    stats: ['+Shots leave a sheet of ice for 7s', '+You keep your footing'],
+    stats: ['+Shots leave a sheet of ice for 7s', '+Your side keeps its footing'],
     apply() {},
     hooks: onTouch(({ game, player, bullet }) => {
       const rink = has(player, 'ice-rink');
       layPatch(game, player, bullet, { type: 'ice', r: rink ? 130 : 75, t: 7, onTouch(p, dt) {
-        if (p === player) return;
+        if (game.allied(player, p)) return;
         p.iceT = 0.12;
         if (!rink) return;
         // Brief slips off the ice do not reset the count.
@@ -71,7 +71,7 @@ export default function (api) {
     hooks: onTouch(({ game, player, bullet }) => {
       const lit = has(player, 'inferno');
       layPatch(game, player, bullet, { type: lit ? 'fire' : 'tar', r: lit ? 95 : 65, t: 6, onTouch(p, dt) {
-        if (p === player) return;
+        if (game.allied(player, p)) return;
         p.slowT = Math.max(p.slowT, 0.15); p.slowAmt = Math.max(0.55, p.slowT > 0.15 ? p.slowAmt : 0);
         if (lit) game.damage(p, 30 * dt, player, { quiet: true });
       } });
@@ -81,13 +81,13 @@ export default function (api) {
     apply() {},
     hooks: onTouch(({ game, player, bullet }) => {
       if (has(player, 'inferno')) return;   // the burning tar covers it
-      layPatch(game, player, bullet, { type: 'fire', r: 55, t: 4, onTouch(p, dt) { if (p !== player) game.damage(p, 16 * dt, player, { quiet: true }); } });
+      layPatch(game, player, bullet, { type: 'fire', r: 55, t: 4, onTouch(p, dt) { if (game.hostile(player, p)) game.damage(p, 16 * dt, player, { quiet: true }); } });
     }) });
   api.card({ id: 'spring-rounds', name: 'Spring Rounds', desc: 'Redecorate with trampolines.', unique: true,
-    stats: ['+Shots leave a spring for 9s', '+Springs launch anyone, you included'],
-    apply() {},
+    stats: ['+Shots leave a spring for 12s', '+Springs launch anyone, you included', '+20% damage'],
+    apply(s) { s.damage *= 1.2; },
     hooks: onTouch(({ game, player, bullet }) => {
-      layPatch(game, player, bullet, { type: 'spring', r: 28, t: 9, onTouch(p) {
+      layPatch(game, player, bullet, { type: 'spring', r: 34, t: 12, onTouch(p) {
         p.vy = -1180; p.rising = false; p.on = -1; p.coyote = 0;
         game.fxAdd({ k: 'bump', x: p.x, y: p.y + p.stats.size, i: p.id });
       } });
@@ -100,8 +100,8 @@ export default function (api) {
       onLand({ game, player, bullet }) { if (player && !bullet.tag) stickBomb(game, player, bullet, null); },
     } });
   api.card({ id: 'demolition', name: 'Demolition', desc: 'Load-bearing? Not any more.',
-    stats: ['+4x damage to walls and chains', '+15% damage'],
-    apply(s) { s.demolition *= 4; s.damage *= 1.15; } });
+    stats: ['+5x damage to walls and chains', '+45% damage'],
+    apply(s) { s.demolition *= 5; s.damage *= 1.45; } });
 
   // ---------- combos ----------
   const combo = (c) => api.card({ unique: true, apply() {}, ...c });

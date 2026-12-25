@@ -44,7 +44,7 @@ export default function (api) {
             const a = zone.angle + game.roundTick / 60 * 3, d = player.stats.size + 38;
             zone.x = player.x + Math.cos(a) * d;
             zone.y = player.y + Math.sin(a) * d;
-            const prey = game.bullets.find((b) => !b.dead && b.owner !== player.id && Math.hypot(b.x - zone.x, b.y - zone.y) < b.r + 14);
+            const prey = game.bullets.find((b) => !b.dead && game.hostile(player, game.player(b.owner)) && Math.hypot(b.x - zone.x, b.y - zone.y) < b.r + 14);
             if (prey) { game.killBullet(prey); zone.dead = true; game.fxAdd({ k: 'tick', x: zone.x, y: zone.y, c: player.color }); }
           } });
       },
@@ -73,7 +73,7 @@ export default function (api) {
           const dot = sick.alive && sick.dots.find((d) => d.by === player.id && d.t > 0.2);
           if (!dot) continue;
           for (const o of game.players) {
-            if (!o.alive || o === player || o === sick || o.dots.some((d) => d.by === player.id)) continue;
+            if (!o.alive || game.allied(player, o) || o === sick || o.dots.some((d) => d.by === player.id)) continue;
             if (Math.hypot(o.x - sick.x, o.y - sick.y) < 160) o.dots.push({ ...dot });
           }
         }
@@ -109,8 +109,8 @@ export default function (api) {
             const f = force * (1 - 0.6 * d / reach) * dt / d;
             o.vx += dx * f; o.vy += dy * f;
           };
-          for (const o of game.players) if (o.alive && o !== player) pull(o, 5200);
-          for (const b of game.bullets) if (b.owner !== player.id) pull(b, 9000);
+          for (const o of game.players) if (o.alive && game.hostile(player, o)) pull(o, 5200);
+          for (const b of game.bullets) if (game.hostile(player, game.player(b.owner))) pull(b, 9000);
         },
         onEnd({ zone }) { game.blast(zone.x, zone.y, 230, 55, player, { knock: 2.4 }); } });
     } } });
@@ -124,7 +124,7 @@ export default function (api) {
       onTick({ game, player, dt }) {
         if (!(player.sunT > 0)) return;
         for (const o of game.players) {
-          if (o !== player && o.alive && Math.hypot(o.x - player.x, o.y - player.y) < 150 + o.stats.size) game.damage(o, 65 * dt, player, { quiet: true });
+          if (game.hostile(player, o) && o.alive && Math.hypot(o.x - player.x, o.y - player.y) < 150 + o.stats.size) game.damage(o, 65 * dt, player, { quiet: true });
         }
       },
       onKill({ player }) {
@@ -150,7 +150,7 @@ export default function (api) {
     apply() {},
     hooks: { onTick({ game, player }) {
       for (const o of game.players) {
-        if (!o.alive || o === player || o.slowT > 0.2) continue;
+        if (!o.alive || game.allied(player, o) || o.slowT > 0.2) continue;
         o.slowAmt = 0.4;
         o.slowT = 0.35;
       }
@@ -168,7 +168,7 @@ export default function (api) {
       onEnd({ zone }) {
         game.fxAdd({ k: 'beam', x: zone.x, r: 48 });
         for (const o of game.players) {
-          if (o === player || !o.alive || Math.abs(o.x - zone.x) > 48 + o.stats.size * 0.7) continue;
+          if (game.allied(player, o) || !o.alive || Math.abs(o.x - zone.x) > 48 + o.stats.size * 0.7) continue;
           o.vy = -520;
           game.damage(o, 48, player, { pierceShield: true });
         }
@@ -213,7 +213,7 @@ export default function (api) {
     apply(s) { s.maxHp *= 2.5; s.size *= 1.35; s.poise += 4; },
     hooks: { onTick({ game, player, dt }) {
       for (const o of game.players) {
-        if (o === player || !o.alive || Math.hypot(o.x - player.x, o.y - player.y) > o.stats.size + player.stats.size + 10) continue;
+        if (game.allied(player, o) || !o.alive || Math.hypot(o.x - player.x, o.y - player.y) > o.stats.size + player.stats.size + 10) continue;
         game.damage(o, 110 * dt, player, { quiet: true });
         o.vx += Math.sign(o.x - player.x || 1) * 3500 * dt;
       }

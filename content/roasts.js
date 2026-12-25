@@ -29,6 +29,9 @@ export const ROASTS = [
   { title: 'Return to Sender', score: (t) => t.returned >= 2 ? 0.55 + t.returned / 5 : 0, lines: [
     (t) => `Had their own shots sent back into their face ${s(t.returned, 'time')}. Postage was included.`,
     (t) => `Fed ${s(t.returned, 'shot')} straight into a shield and then stood there to see what would happen.`] },
+  { title: 'Double Agent', score: (t) => t.teamDamage >= 25 ? 0.6 + t.teamDamage / 150 : 0, lines: [
+    (t) => `Dealt ${Math.round(t.teamDamage)} damage to their own team. The other side sends its thanks.`,
+    (t) => `${Math.round(t.teamDamage)} damage to teammates. Somebody check which team they think they are on.`] },
   { title: 'Did It Themselves', score: (t) => t.suicides ? 0.75 + t.suicides * 0.25 : 0, lines: [
     (t) => `Finished themselves off ${s(t.suicides, 'time')}. Nobody else gets the credit.`,
     (t) => `${s(t.suicides, 'round')} lost to the deadliest player in the room: themselves.`] },

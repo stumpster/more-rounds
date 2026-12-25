@@ -106,7 +106,7 @@ export function hazardAt(h, tick) {
 
 const HAZARDS = {
   saw: { r: 28, damage: 30, knock: 620 },
-  ball: { r: 40, damage: 20, knock: 950, length: 400, swing: 0.9, chainHp: 100, looseDamage: 35 },
+  ball: { r: 40, damage: 20, knock: 950, length: 400, swing: 0.9, chainHp: 80, looseDamage: 35 },
   bumper: { r: 34, damage: 0, knock: 950 },
   spikes: { h: 18, damage: 25, knock: 760 },
   fan: { blow: [0, -550] },
@@ -136,7 +136,7 @@ export function normalizeMap(m) {
     return v;
   });
   const hanging = (m.hanging ?? []).map((o, i, all) => {
-    const v = check({ chains: [14, o.w - 14], chainHp: 100, top: 0, ...o }, ['x', 'y', 'w', 'h', 'chainHp', 'top'], 'hanging platform');
+    const v = check({ chains: [14, o.w - 14], chainHp: 80, top: 0, ...o }, ['x', 'y', 'w', 'h', 'chainHp', 'top'], 'hanging platform');
     if (v.on !== undefined) {
       const up = Number.isInteger(v.on) && v.on >= 0 && v.on < i ? all[v.on] : null;
       if (!up) throw new Error(`map "${m.id}": "on" must be the index of an earlier hanging platform`);
@@ -151,7 +151,7 @@ export function normalizeMap(m) {
     const v = { seconds: 4, phase: 0, ...HAZARDS[o.type], ...o };
     return check(v, ['x', 'y', ...(v.r ? ['r'] : ['w', 'h'])], o.type);
   });
-  const walls = (m.walls ?? []).map((o) => check({ hp: 120, ...o }, ['x', 'y', 'w', 'h', 'hp'], 'wall'));
+  const walls = (m.walls ?? []).map((o) => check({ hp: 96, ...o }, ['x', 'y', 'w', 'h', 'hp'], 'wall'));
   const barrels = (m.barrels ?? []).map((o) => check({ ...o }, ['x', 'y'], 'barrel'));
   const buttons = (m.buttons ?? []).map((o, i) => {
     const v = check({ w: 56, h: 12, cooldown: 7, ...o }, ['x', 'y', 'w', 'h', 'cooldown'], 'button');

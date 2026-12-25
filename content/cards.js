@@ -15,17 +15,17 @@ export default function (api) {
     stats: ['+4 pellets per shot', '-55% damage each', '-Slower reload'],
     apply(s) { s.pellets += 4; s.spread += 0.3; s.damage *= 0.45; s.reloadTime += 0.3; } });
   card({ id: 'double-tap', name: 'Double Tap', desc: 'Every trigger pull fires again.', rarity: 'uncommon',
-    stats: ['+1 burst shot', '-25% damage'],
-    apply(s) { s.burst += 1; s.damage *= 0.75; s.spread += 0.04; } });
+    stats: ['+1 burst shot', '-5% damage'],
+    apply(s) { s.burst += 1; s.damage *= 0.95; s.spread += 0.04; } });
   card({ id: 'rubber-rounds', name: 'Rubber Rounds', desc: 'Walls are suggestions.',
     stats: ['+2 bounces', '+15% damage'],
     apply(s) { s.bounces += 2; s.damage *= 1.15; } });
   card({ id: 'big-mag', name: 'Big Mag', desc: 'Keep clicking.',
-    stats: ['+4 ammo', '+20% fire rate', '-Slower reload'],
-    apply(s) { s.ammo += 4; s.fireCooldown /= 1.2; s.reloadTime += 0.25; } });
+    stats: ['+6 ammo', '+35% fire rate', '-Slower reload'],
+    apply(s) { s.ammo += 6; s.fireCooldown /= 1.35; s.reloadTime += 0.25; } });
   card({ id: 'quick-hands', name: 'Quick Hands', desc: 'Reload before they notice.',
-    stats: ['+40% faster reload', '+25% fire rate'],
-    apply(s) { s.reloadTime *= 0.6; s.fireCooldown /= 1.25; } });
+    stats: ['+50% faster reload', '+45% fire rate'],
+    apply(s) { s.reloadTime *= 0.5; s.fireCooldown /= 1.45; } });
   card({ id: 'bloodhound', name: 'Bloodhound', desc: 'Shots bend toward the nearest enemy.', rarity: 'rare',
     stats: ['+Homing bullets', '-20% damage', '-25% bullet speed'],
     apply(s) { s.homing += 2.6; s.damage *= 0.8; s.bulletSpeed *= 0.75; } });
@@ -53,14 +53,14 @@ export default function (api) {
     stats: ['+70% max HP', '-Bigger body'],
     apply(s) { s.maxHp *= 1.7; s.size *= 1.15; } });
   card({ id: 'pocket-size', name: 'Pocket Size', desc: 'Hard to hit, easy to lose.',
-    stats: ['+Smaller body', '+15% move speed', '-10% max HP'],
-    apply(s) { s.size *= 0.75; s.moveSpeed *= 1.15; s.maxHp *= 0.9; } });
+    stats: ['+Much smaller body', '+25% move speed', '-10% max HP'],
+    apply(s) { s.size *= 0.7; s.moveSpeed *= 1.25; s.maxHp *= 0.9; } });
   card({ id: 'spring-heels', name: 'Spring Heels', desc: 'The floor is optional.',
-    stats: ['+1 air jump', '+10% jump height'],
-    apply(s) { s.jumps += 1; s.jumpSpeed *= 1.05; } });
+    stats: ['+1 air jump', '+20% jump height', '+10% move speed'],
+    apply(s) { s.jumps += 1; s.jumpSpeed *= 1.095; s.moveSpeed *= 1.1; } });
   card({ id: 'featherweight', name: 'Featherweight', desc: 'Hang in the air. Aim from there.',
-    stats: ['+30% move speed', '+Floaty gravity'],
-    apply(s) { s.moveSpeed *= 1.3; s.gravityScale *= 0.75; } });
+    stats: ['+40% move speed', '+Floaty gravity', '+15 max HP'],
+    apply(s) { s.moveSpeed *= 1.4; s.gravityScale *= 0.75; s.maxHp += 15; } });
   card({ id: 'glass-cannon', name: 'Glass Cannon', desc: 'End it before they do.', rarity: 'uncommon',
     stats: ['+110% damage', '-45% max HP'],
     apply(s) { s.damage *= 2.1; s.maxHp *= 0.55; } });
@@ -68,8 +68,8 @@ export default function (api) {
     stats: ['+1 extra life at half HP', '-20% max HP'],
     apply(s) { s.lives += 1; s.maxHp *= 0.8; } });
   card({ id: 'slow-mend', name: 'Slow Mend', desc: 'Hide. Heal. Return.',
-    stats: ['+6 HP per second'],
-    apply(s) { s.regen += 6; } });
+    stats: ['+8 HP per second'],
+    apply(s) { s.regen += 8; } });
 
   // --- shield ---
   card({ id: 'mirror-polish', name: 'Mirror Polish', desc: 'Return to sender, with interest.',
@@ -97,11 +97,11 @@ export default function (api) {
       }
     } } });
   card({ id: 'field-dressing', name: 'Field Dressing', desc: 'A moment of cover, a moment to heal.',
-    stats: ['+22 HP on shield'],
+    stats: ['+30 HP on shield'],
     apply() {},
-    hooks: { onShield({ game, player }) { game.heal(player, 22); } } });
+    hooks: { onShield({ game, player }) { game.heal(player, 30); } } });
   card({ id: 'reload-drill', name: 'Reload Drill', desc: 'Shielding tops up your magazine.',
-    stats: ['+Instant reload on shield', '+1 ammo'],
-    apply(s) { s.ammo += 1; },
+    stats: ['+Instant reload on shield', '+2 ammo', '+15% shorter shield cooldown'],
+    apply(s) { s.ammo += 2; s.shieldCooldown *= 0.85; },
     hooks: { onShield({ player }) { player.ammo = player.stats.ammo; } } });
 }
