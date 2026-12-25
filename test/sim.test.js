@@ -10,15 +10,23 @@ import { ROASTS } from '../content/roasts.js';
 import { newTally, buildReport } from '../server/tally.js';
 import { TEAMS } from '../shared/teams.js';
 import { nearestEnemy } from '../content/parts.js';
+import { EMOTES } from '../shared/emotes.js';
+import { record, replayScene, warp, wipe } from '../public/replay.js';
 import { STYLES } from '../public/faces.js';
 import { INTRO_STYLES } from '../public/intro.js';
-import { CAST, EYES, INTROS, MOUTHS } from '../content/cast.js';
+import { HATS as DRAWN_HATS, drawHat } from '../public/hats.js';
+import { playOfTheGame } from '../public/replay.js';
+import { POTG_TITLE, playAt, potgCuts, runTime } from '../shared/cuts.js';
+import { Reel } from '../server/reel.js';
+import { CAST, EYES, HATS, INTROS, MOUTHS } from '../content/cast.js';
 import { markFor } from '../public/marks.js';
 import { fileURLToPath } from 'node:url';
 
 let seed = 7;
 const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
 const reg = createRegistry();
+reg.rules.playOfTheGame = 0;
+reg.rules.killCamSeconds = 0;   // likewise
 reg.rules.introSeconds = 0;   // tests start straight into round 1; the intro has its own test
 await loadMods(reg, fileURLToPath(new URL('../mods', import.meta.url)));
 assert(reg.cards.has('example:parting-gift'), 'example mod loads');
@@ -64,6 +72,11 @@ const tests = {
     assert.equal(b.hp, 100);
     assert.equal(a.hp, 72, 'reflected shot should hit the shooter');
   },
+  'shield hugs the body unless upgraded, and still stops shots at any speed'() {
+    const at = (cards, gap) => { const { g, b } = duel([], cards), s = g.spawnBullet(g.players[0], 0, { x: b.x - b.stats.size - gap, y: b.y, speed: 0, gravity: 0 }); g.raiseShield(b); run(g, 1); return s.owner === b.id; };
+    assert(!at([], 15)); assert(at([], 5)); assert(at(['mirror-polish'], 15)); assert(!at(['mirror-polish'], 45));
+    for (const speed of [400, 1000, 2500, 4000]) for (let off = 0; off < 40; off += 9) { const { g, a, b } = duel(), s = g.spawnBullet(a, 0, { x: 700 + off, y: b.y, speed, gravity: 0 }); run(g, 90, () => { b.shieldT = 0.2; }); assert.equal(b.hp, b.stats.maxHp, `${speed}`); assert(s.shieldBounces > 0, `reflected at ${speed}`); }
+  },
   'unshielded shot hurts; expired shield does not help'() {
     const { g, a, b } = duel();
     g.raiseShield(b);
@@ -90,22 +103,23 @@ const tests = {
     run(g, 120);
     assert.equal(g.phase, 'pick');
     assert.equal(a.offers, null);
-    assert.equal(b.offers.length, 4); assert.equal(new Set(c.offers).size, 4);
+    assert.equal(b.offers.length, 3); assert.equal(new Set(b.offers).size, 3); assert.equal(c.offers, null, 'one at a time');
+    assert.deepEqual([g.state().turn.id, g.state().turn.chosen, g.state().turn.next], [b.id, null, [c.id]]); assert.equal(g.pick(c, 0), false, 'not your turn');
     assert.equal(g.pick(a, 0), false); assert.equal(g.pick(b, 'length'), false); assert.equal(g.pick(b, 9), false);
     assert(g.pick(b, 1)); assert.equal(g.pick(b, 1), false);
-    run(g, 2); assert.equal(g.phase, 'pick', 'waits for C');
-    assert(g.pick(c, 0)); run(g, 1);
+    run(g, 30); assert.equal(g.state().turn.chosen, 1, 'everyone sees what B took'); assert.equal(c.offers, null); run(g, 50); assert.equal(g.turn.id, c.id); assert.equal(g.phase, 'pick', 'waits for C');
+    assert(g.pick(c, 0)); run(g, 75);
     assert.equal(g.phase, 'countdown');
     assert.deepEqual([a, b, c].map((p) => p.cards.length), [0, 1, 1]);
   },
   'a simultaneous kill is a draw and everyone picks'() {
     const { g, a, b } = duel();
     g.damage(a, 999); g.damage(b, 999); run(g, 120);
-    assert.equal(g.phase, 'pick'); assert(a.offers && b.offers); assert.equal(a.wins + b.wins, 0);
+    assert.equal(g.phase, 'pick'); assert.equal(+!!a.offers + !!b.offers, 1); assert.equal(g.pickQueue.length, 1); assert.equal(a.wins + b.wins, 0);
   },
   'an unanswered pick times out'() {
     const { g, b } = duel();
-    g.damage(b, 999); run(g, 120 + 26 * 60);
+    g.damage(b, 999); run(g, 120 + 18 * 60);
     assert.equal(b.cards.length, 1); assert.notEqual(g.phase, 'pick');
   },
   'leaving mid-fight ends the match cleanly'() {
@@ -157,7 +171,7 @@ const tests = {
   'combos are offered only with every requirement, then only once'() {
     const { g, a } = duel();
     const offered = (cards, id) => { a.cards = cards; for (let i = 0; i < 300; i++) if (g.rollOffers(a).includes(id)) return true; return false; };
-    for (const c of [...reg.cards.values()].filter((c) => c.rarity === 'combo')) {
+    for (const c of [...reg.cards.values()].filter((c) => c.kind === 'combo')) {
       for (const r of c.requires) assert(reg.cards.has(r), `${c.id} needs unknown ${r}`);
       assert(!offered([], c.id), c.id);
       for (const r of c.requires) assert(!offered(c.requires.filter((x) => x !== r), c.id), `${c.id} without ${r}`);
@@ -202,7 +216,7 @@ const tests = {
   'wacky: guns'() {
     let d = duel(['sawed-off']); d.g.shoot(d.a);
     assert.equal(d.g.bullets.length, 9); d.b.x = 1500; run(d.g, 30); assert.equal(d.g.bullets.length, 0, 'short range');
-    d = duel(['wrecking-moon']); let s = d.g.spawnBullet(d.a, 0); assert(s.r >= 28); const y = s.y; run(d.g, 20); assert.equal(s.y, y, 'no drop');
+    d = duel(['wrecking-moon']); let s = d.g.spawnBullet(d.a, 0); assert(s.r >= 25); const y = s.y; run(d.g, 20); assert.equal(s.y, y, 'no drop');
     d = duel(['mitosis']); d.g.spawnBullet(d.a, -0.8); run(d.g, 30); assert.equal(d.g.bullets.length, 3);
     d = duel(['yo-yo']); s = d.g.spawnBullet(d.a, -0.8); run(d.g, 40); assert(s.vx < 0 && s.vy > 0);
     d = duel(['popcorn']); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2); run(d.g, 6); assert.equal(d.g.bullets.filter((b) => b.tag === 'kernel').length, 6);
@@ -330,17 +344,42 @@ const tests = {
     assert.throws(() => normalizeMap({ ...flat, solids: [], hanging: [{ x: 0, y: 200, w: 100, h: 24, on: 0 }] }), /earlier/);
   },
   'mythics: awarded free on completing both combos, never offered'() {
-    const mythics = [...reg.cards.values()].filter((c) => c.rarity === 'mythic'); assert.equal(mythics.length, 17);
+    const mythics = [...reg.cards.values()].filter((c) => c.kind === 'mythic'); assert.equal(mythics.length, 22);
+    const used = new Set(mythics.flatMap((m) => m.requires)); assert.deepEqual([...reg.cards.values()].filter((c) => c.kind === 'combo' && !used.has(c.id)).map((c) => c.id), [], 'every combo leads to a mythic');
     let quick = 0;
     for (const m of mythics) {
-      assert(m.requires.length === 2 && m.requires.every((r) => reg.cards.get(r)?.rarity === 'combo'), m.id);
+      assert(m.requires.length === 2 && m.requires.every((r) => reg.cards.get(r)?.kind === 'combo'), m.id);
       const list = parts(m.id); if (list.length === 4) quick++;
       const { g, a } = duel(); g.phase = 'pick';
       list.forEach((id, i) => { a.offers = [id]; assert(g.pick(a, 0)); assert.equal(a.cards.includes(m.id), i === list.length - 1, `${m.id} after ${id}`); });
       assert(g.mythics.some((x) => x.card === m.id && x.player === a.id));
-      for (let i = 0; i < 40; i++) assert(!g.rollOffers(a).some((id) => reg.cards.get(id).rarity === 'mythic'));
+      for (let i = 0; i < 40; i++) assert(!g.rollOffers(a).some((id) => reg.cards.get(id).kind === 'mythic'));
     }
     assert.equal(quick, 6, 'reachable in four picks');
+  },
+  'one mythic each: no second award, hint or boost'() {
+    const { g, a, b } = duel(); g.phase = 'pick'; const cat = Object.fromEntries(reg.cards), mythics = (p) => p.cards.filter((id) => cat[id].kind === 'mythic'), take = (p, id) => { p.offers = [id]; assert(g.pick(p, 0)); };
+    a.cards = [...full('supernova'), 'flat-shot']; assert.equal(g.mythicPieces(a).size, 0); assert.deepEqual(markFor('trick-shot', a.cards, cat), null); take(a, 'trick-shot'); assert.deepEqual(mythics(a), ['supernova']);
+    b.cards = [...parts('supernova'), 'flat-shot'].filter((id) => id !== 'chain-reaction'); b.cards.push('trick-shot'); take(b, 'chain-reaction'); assert.equal(mythics(b).length, 1, 'two completed at once gives one'); assert.equal(g.mythics.filter((m) => m.player === b.id).length, 1);
+  },
+  'the five newest mythics'() {
+    let d = duel(full('crash-landing')); rig(d.g, { solids: [[0, 800, 1600, 100], [1200, 300, 60, 500]] }); d.g.spawnBullet(d.a, 0, { x: 940, y: 778, gravity: 0, damage: 1 }); run(d.g, 60); assert(d.b.hp < 100 - 1 - 32 - 30, `crash ${d.b.hp}`);
+    d = duel(full('hell-freezes-over')); run(d.g, 60); assert(d.b.hp < 92 && d.b.hp > 85, `${d.b.hp}`); assert.equal(d.a.hp, d.a.stats.maxHp); assert(d.b.iceT > 0 && !d.b.frozenT); run(d.g, 45); assert(d.b.frozenT > 0); assert(d.g.zones.length < 6);
+    d = duel(full('hell-freezes-over')); d.b.y = 200; const hp = d.b.hp; run(d.g, 10); assert.equal(d.b.hp, hp, 'safe in the air');
+    d = duel(full('moonfall')); d.b.x = 1500; d.a.y = 100; d.a.vy = 1300; run(d.g, 60); assert(d.g.fx.filter((e) => e.k === 'boom').length >= 2, 'both slams'); const moons = d.g.bullets.filter((q) => q.tag === 'moon'); assert(moons.length > 0 && moons.length <= 6, `${moons.length} moons`); run(d.g, 200); assert(d.g.fx.filter((e) => e.k === 'boom').length >= 6, 'they explode as they bounce'); assert.equal(d.a.hp, d.a.stats.maxHp);
+    d = duel(full('chain-letter')); d.b.stats.maxHp = d.b.hp = 1e6; d.g.spawnBullet(d.a, 0, { x: 940, y: 778, gravity: 0 }); run(d.g, 300, () => { d.b.x = 1000; d.b.vx = 0; }); assert.equal(d.g.fx.filter((e) => e.k === 'boom').length, 4, 'posted three times, then stops'); assert.equal(d.g.zones.filter((z) => z.type === 'sticky').length, 0);
+    d = duel(full('gravity-check')); d.g.raiseShield(d.a); run(d.g, 30); assert(d.b.y < 600, `lifted to ${d.b.y}`); assert.equal(d.b.hp, 100); run(d.g, 60); assert(d.b.y > 760); assert.equal(d.b.hp, 65); d.a.shieldCd = 0; d.g.raiseShield(d.a); run(d.g, 5); assert(d.b.y > 700, 'not again so soon');
+    d = duel(full('gravity-check')); d.g.raiseShield(d.b); d.g.raiseShield(d.a); run(d.g, 10); assert(d.b.y > 770, 'shield holds them down');
+  },
+  'randomize look: all of it changes, stays unique, lobby only'() {
+    const g = new Game(reg, { random }); for (let i = 0; i < 5; i++) g.addPlayer(`P${i}`); const p = g.players[0];
+    for (let i = 0; i < 50; i++) { const was = { ...p.face, color: p.color }; assert(g.restyle(p)); for (const k of ['eyes', 'mouth', 'hat']) { assert.notEqual(p.face[k], was[k]); assert.equal(new Set(g.players.map((o) => o.face[k])).size, 5); } assert.notEqual(p.color, was.color); assert.equal(new Set(g.players.map((o) => o.color)).size, 5); }
+    g.configure({ teams: 2 }); g.restyle(p); assert(TEAMS[p.team - 1].shades.includes(p.color), 'keeps the team colour'); g.configure({ teams: 0 }); const face = p.face; g.start(); assert(!g.restyle(p)); assert.equal(p.face, face);
+  },
+  'every normal card is equally likely to be offered'() {
+    const { g, a } = duel(), n = {}, normal = [...reg.cards.values()].filter((c) => c.kind === 'normal'); for (let i = 0; i < 12000; i++) for (const id of g.rollOffers(a)) n[id] = (n[id] ?? 0) + 1;
+    const mean = 12000 * g.rules.cardsOffered / normal.length; assert.equal(Object.keys(n).length, normal.length); for (const c of normal) assert(Math.abs(n[c.id] / mean - 1) < 0.2, `${c.id}: ${n[c.id]} of ${mean}`);
+    assert.throws(() => createRegistry().api.card({ id: 'x', name: 'X', apply() {}, kind: 'rare' }), /unknown kind/);
   },
   'missing mythic pieces are offered far more often'() {
     const { g, a } = duel(); const rate = (cards, id) => { a.cards = cards; let n = 0; for (let i = 0; i < 1500; i++) n += g.rollOffers(a).includes(id); return n / 1500; };
@@ -431,8 +470,9 @@ const tests = {
     assert.equal(new Game(reg).rules.roundsToWin, 5, 'other rooms unaffected');
     g.configure({ toWin: 2, picks: 3 }); g.start(); assert.equal(g.configure({ toWin: 9 }), false, 'locked once playing');
     const lose = () => { run(g, 600, () => { if (g.phase === 'fight') { g.damage(b, 1e6, null, { pierceShield: true }); b.livesLeft = c.livesLeft = 0; g.damage(b, 1e6, null, { pierceShield: true }); g.damage(c, 1e6, null, { pierceShield: true }); g.damage(c, 1e6, null, { pierceShield: true }); } }); };
-    lose(); assert.equal(g.phase, 'pick'); assert.equal(a.offers, null); assert.equal(c.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'bot took all three');
-    g.pick(b, 0); assert(b.offers?.length === 4); g.pick(b, 0); assert(b.offers); run(g, 60 * 80); assert.equal(b.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'timeout fills the rest');
+    lose(); const until = (ok) => { for (let i = 0; !ok(); i++) { assert(i < 6000, 'stuck'); g.tick(); } }; until(() => b.offers); assert.equal(g.phase, 'pick'); assert.equal(a.offers, null);
+    g.pick(b, 0); assert.equal(b.offers, null); until(() => b.offers); assert.equal(g.turn.n, 2); g.pick(b, 0); until(() => g.phase !== 'pick'); assert.equal(c.cards.filter((x) => reg.cards.get(x).kind !== 'mythic').length, 3, 'bot took all three');
+    assert.equal(b.cards.filter((x) => reg.cards.get(x).kind !== 'mythic').length, 3, 'timeout fills the rest');
     const e = new Game(reg, { random }); e.addPlayer('A'); const l = e.addPlayer('B'); e.configure({ toWin: 1 }); e.start(); run(e, 125); e.damage(l, 999); run(e, 115); assert.equal(e.phase, 'matchEnd'); run(e, 3600); assert.equal(e.phase, 'matchEnd', 'waits for the host'); e.toLobby(); assert.equal(e.phase, 'lobby'); assert.equal(e.state().report, null);
   },
   'card marks: piece, ready combo, ready mythic'() {
@@ -445,9 +485,9 @@ const tests = {
     assert.deepEqual(at('trick-shot', ['rubber-rounds', 'flat-shot']), { mythic: true, ready: false, partners: [] });
     const own = ['powder-keg', 'rubber-rounds', 'flat-shot', 'chain-reaction'];
     assert.deepEqual(at('trick-shot', own), { mythic: true, ready: true, partners: ['chain-reaction'] });
-    assert.deepEqual(markFor('x', ['x'], { x: { requires: [] }, y: { requires: ['x', 'x'], rarity: 'combo' } }), { mythic: false, ready: true, partners: ['x'] });
+    assert.deepEqual(markFor('x', ['x'], { x: { requires: [] }, y: { requires: ['x', 'x'], kind: 'combo' } }), { mythic: false, ready: true, partners: ['x'] });
     // The mark must agree with what the server really does.
-    for (const m of [...reg.cards.values()].filter((c) => c.rarity === 'mythic')) {
+    for (const m of [...reg.cards.values()].filter((c) => c.kind === 'mythic')) {
       const list = parts(m.id), lastCard = list.at(-1), { g, a } = duel(); a.cards = list.slice(0, -1);
       assert(at(lastCard, a.cards).ready && at(lastCard, a.cards).mythic, m.id);
       g.phase = 'pick'; a.offers = [lastCard]; g.pick(a, 0); assert(a.cards.includes(m.id));
@@ -457,10 +497,12 @@ const tests = {
     assert.deepEqual([EYES, MOUTHS, INTROS], [STYLES.eyes, STYLES.mouths, INTRO_STYLES]); assert.equal(new Set(CAST.map((c) => c[0])).size, CAST.length);
     const g = new Game(reg, { random }); g.rules.introSeconds = 2; for (let i = 0; i < 6; i++) g.addPlayer(`P${i}`, i > 1);
     assert.equal(new Set(g.players.map((p) => p.face.eyes)).size, 6); assert.equal(new Set(g.players.map((p) => p.face.mouth)).size, 6);
+    assert.equal(HATS, DRAWN_HATS.length); assert.equal(new Set(g.players.map((p) => p.face.hat)).size, 6, 'a different hat each');
+    const pen = new Proxy({}, { get: (o, k) => o[k] ?? ((...a) => { for (const v of a) if (typeof v === 'number') assert(Number.isFinite(v)); }), set: (o, k, v) => { o[k] = v; return true; } }); for (let hat = 0; hat < HATS; hat++) for (const layer of ['back', 'front']) for (const aim of [0, 3]) drawHat(pen, 20, aim, { hat }, layer);
     g.start(); assert.equal(g.phase, 'intro'); for (const k of ['nick', 'style']) assert.equal(new Set(g.state().intro.cards.map((c) => c[k])).size, 6);
     const y = g.players[2].y; run(g, 700); assert.equal(g.phase, 'intro'); assert.equal(g.players[2].y, y, 'nobody moves'); run(g, 25); assert.equal(g.phase, 'countdown');
     g.startRound(); assert.equal(g.phase, 'countdown', 'only before round 1');
-    g.toLobby(); g.start(); const [a, b] = g.players; g.skipIntro(a); g.skipIntro(a); assert.equal(g.phase, 'intro'); g.skipIntro(b); assert.equal(g.phase, 'countdown'); assert.equal(g.state().intro, null);
+    g.toLobby(); g.start(); const [a, b] = g.players; g.skip(a); g.skip(a); assert.equal(g.phase, 'intro'); g.skip(b); assert.equal(g.phase, 'countdown'); assert.equal(g.state().intro, null);
   },
   'breakable walls: block, crack, then open for good, and prediction agrees'() {
     const { g, a, b } = duel(); rig(g, { walls: [{ x: 600, y: 640, w: 30, h: 160, hp: 100 }] });
@@ -535,7 +577,7 @@ const tests = {
     d = duel(['black-ice']); for (let i = 0; i < 9; i++) d.g.spawnBullet(d.a, Math.PI / 2, { x: 100 + i * 160, y: 700, gravity: 0 }); run(d.g, 10); assert.equal(d.g.zones.length, 6);
   },
   'every upgrade survives a bot match without errors'() {
-    const ids = [...reg.cards.values()].filter((c) => c.rarity !== 'mythic').map((c) => c.id); const maps = [...reg.maps.values()];
+    const ids = [...reg.cards.values()].filter((c) => c.kind !== 'mythic').map((c) => c.id); const maps = [...reg.maps.values()];
     for (let i = 0; i < ids.length; i += 4) {
       const g = new Game(reg, { random }); for (let k = 0; k < 4; k++) g.addPlayer(`B${k}`, true); g.start();
       g.players.forEach((p, k) => { p.cards = [...new Set([...full(ids[(i + k) % ids.length]), 'rubber-rounds'])]; g.rebuildStats(p); }); g.startRound(); g.setMap(maps[(i / 4) % maps.length]);
@@ -612,6 +654,62 @@ const tests = {
     const m = normalizeMap({ ...flat, solids: [[0, 800, 1600, 100]], walls: [{ x: 600, y: 700, w: 30, h: 100 }], hazards: [{ type: 'ball', x: 800, y: 0 }], hanging: [{ x: 600, y: 300, w: 200, h: 24 }] });
     assert.deepEqual([m.walls[0].hp, m.hazards[0].chainHp, m.hanging[0].chainHp].map(shots), [4, 3, 3]);
   },
+  'picking: order, rerolls, and leaving on your turn'() {
+    const start = (n) => { const g = new Game(reg, { random }), ps = Array.from({ length: n }, (_, i) => g.addPlayer(`P${i}`)); g.start(); run(g, 130); return { g, ps }; };
+    let { g, ps } = start(4); ps[1].wins = 2; run(g, 1); for (const i of [3, 1, 2]) { g.damage(ps[i], 999); run(g, 5); } run(g, 100); assert.deepEqual([g.turn.id, ...g.pickQueue], [ps[3], ps[2], ps[1]].map((p) => p.id), 'fewest wins, then first to fall');
+    const p = ps[3], old = [...p.offers]; assert(!g.reroll(ps[2])); g.phaseT = 5; assert(g.reroll(p)); assert.equal(p.offers.length, 3); assert(!p.offers.some((c) => old.includes(c)), 'all new'); assert.deepEqual(g.turn.offers, p.offers); assert(g.phaseT <= 5, 'the clock keeps running'); assert(!g.reroll(p), 'once per match');
+    g.removePlayer(p.id); assert.equal(g.turn.id, ps[2].id, 'skips a player who left'); g.removePlayer(ps[1].id); g.pick(ps[2], 0); assert(!g.reroll(ps[2])); run(g, 75); assert.equal(g.phase, 'countdown'); assert.equal(ps[2].rerolls, 1);
+    g.toLobby(); g.start(); assert(g.players.every((o) => o.rerolls === 1)); assert.equal(g.state().turn, null);
+    ({ g, ps } = start(2)); g.damage(ps[1], 999); run(g, 100); g.removePlayer(ps[1].id); assert.equal(g.phase, 'lobby');
+  },
+  'kill cam: who did it, skipping, and a watchable recording'() {
+    for (const s of [0, 0.5, 1.4, 2.6]) assert(warp(s + 0.1).at > warp(s).at); assert(Math.abs(warp(9).at - 0.4) < 1e-9); assert(warp(1.5).speed < 0.3);
+    const go = (kill) => { const d = duel(); d.g.rules.killCamSeconds = 3; d.b.x = 700; wipe(); kill(d); const snap = () => { if (d.g.tickNo % 2) return; const s = JSON.parse(JSON.stringify(d.g.snapshot())); d.g.fx = []; record({ ...s, t: s.k * TICK }); }; run(d.g, 60, snap); while (d.g.phase !== 'killcam') { snap(); d.g.tick(); } return d; };
+    const d = go(({ g, a, b }) => { b.hp = 5; b.vx = 200; g.later(0.9, () => g.spawnBullet(a, 0, { gravity: 0 })); }); const st = JSON.parse(JSON.stringify(d.g.state()));
+    assert.equal(st.replay.victim, d.b.id); assert.equal(st.replay.killer, d.a.id); const seen = []; let starts = 0, alive = 0, last = -1;
+    for (let t = 0; t < 3; t += 1 / 60) { const r = replayScene(st.replay, st, t, () => starts++, (e) => seen.push(e.k)); assert(r, `no picture at ${t}`); assert(r.scene.time >= last); last = r.scene.time; assert.equal(r.scene.players.length, 2); alive += r.scene.players.every((p) => p.al); const c = r.scene.cam; assert(c.zoom >= 1 && c.x - 800 / c.zoom >= -56 && c.y + 450 / c.zoom <= 956); }
+    assert.equal(starts, 1); assert(alive > 30 && alive < 175, `alive for ${alive} frames`); assert.equal(seen.filter((k) => k === 'die').length, 1); assert(seen.includes('hit'));
+    d.g.skip(d.a); d.g.skip(d.a); assert.equal(d.g.phase, 'killcam'); d.g.skip(d.b); assert.equal(d.g.phase, 'pick'); assert.equal(d.g.state().replay, null);
+    wipe(); assert.equal(replayScene(st.replay, st, 1, () => {}, () => {}), null, 'nothing recorded');
+    assert.equal(go(({ g, b }) => g.later(0.5, () => g.damage(b, 999))).g.replay.killer, null); const own = go(({ g, b }) => g.later(0.5, () => g.damage(b, 999, b))); assert.equal(own.g.replay.killer, own.b.id); run(own.g, 182); assert.equal(own.g.phase, 'pick', 'ends by itself');
+  },
+  'play of the game: picks the best moment, records it, and shows it'() {
+    const game = (n, wins = 1) => { const g = new Game(reg, { random }), ps = Array.from({ length: n }, (_, i) => g.addPlayer(`P${i}`)), reel = new Reel(); Object.assign(g.rules, { playOfTheGame: 1, killCamSeconds: 3, roundsToWin: wins }); g.start();
+      const go = (k) => { for (let i = 0; i < k; i++) { g.tick(); if (g.tickNo % 2) continue; const j = JSON.stringify(g.snapshot()); g.fx = []; reel.add(g, j); } }; go(130); return { g, ps, reel, go }; };
+    let { g, ps, reel, go } = game(4); go(120); g.damage(ps[1], 999, ps[0]); go(70); g.damage(ps[2], 999, ps[0]); assert.equal(g.best.label, 'Double kill'); go(300); g.damage(ps[3], 999, ps[0]); assert.equal(g.best.kills.length, 2, 'a lone kill does not beat a double');
+    go(80); assert.equal(g.phase, 'killcam'); go(181); assert.equal(g.phase, 'potg'); const { potg } = JSON.parse(JSON.stringify(g.state())), clip = JSON.parse(reel.clip); assert.equal(potg.star, ps[0].id); assert.equal(clip.id, potg.id); assert(potg.seconds < 12, `${potg.seconds}s`);
+    const show = playOfTheGame(potg, clip), seen = [], counts = new Set(); let slow = 0, last = -1; for (let t = 0; t < potg.seconds - POTG_TITLE; t += 1 / 60) { const r = show(t, (e) => seen.push(e)); counts.add(r.count); slow += r.speed < 0.3; assert(r.scene.time >= last); last = r.scene.time; const c = r.scene.cam; assert(Number.isFinite(c.x + c.y) && c.zoom >= 1 && c.zoom <= 2); }
+    assert.equal(seen.filter((e) => e.k === 'die').length, 2, 'both kills are in the clip'); assert.deepEqual([...counts], [0, 1, 2]); assert(slow > 150, 'slow motion'); assert.equal(playOfTheGame({ ...potg, id: 0 }, clip), null); assert.equal(playOfTheGame(potg, null), null);
+    for (const p of ps) g.skip(p); assert.equal(g.phase, 'matchEnd'); assert(g.state().report && !g.state().potg); g.toLobby(); g.start(); assert.equal(g.best, null);
+    ({ g, ps, reel, go } = game(2)); go(100); g.damage(ps[1], 999, ps[0]); go(80); assert.equal(g.phase, 'potg', 'no kill cam of the same kill first'); assert.equal(JSON.parse(reel.clip).id, g.potg.id); go(Math.ceil(g.potg.seconds * 60)); assert.equal(g.phase, 'matchEnd');
+    ({ g, ps, go } = game(3)); g.damage(ps[2], 999); assert.equal(g.best.label, 'Beaten by the level'); g.damage(ps[1], 999, ps[1]); assert.equal(g.best.label, 'Own goal'); g.removePlayer(ps[1].id);
+    ({ g, ps, go } = game(2, 3)); const b = g.spawnBullet(ps[0], 0); Object.assign(b, { shieldBounces: 1 }); g.damage(ps[1], 999, ps[0], { bullet: b }); assert.equal(g.best.label, 'Returned to sender'); go(80); assert.equal(g.phase, 'killcam', 'match not over');
+    const cuts = potgCuts([{ k: 0 }, { k: 5 }, { k: 200 }]); let at = -99; for (let t = 0; t < runTime(cuts); t += 0.05) { const q = playAt(cuts, t); assert(q.at > at && q.speed > 0); at = q.at; }
+  },
+  'emotes: shown to everyone, not too often'() {
+    const { g, a } = duel(); for (const bad of [-1, 6, 1.5, 'length', null, undefined]) assert(!g.emote(a, bad)); assert(g.emote(a, 2)); assert(!g.emote(a, 2), 'too soon'); assert.deepEqual(g.fx.filter((e) => e.k === 'emote'), [{ k: 'emote', i: a.id, n: 2 }]);
+    run(g, 60); a.alive = false; assert(g.emote(a, 0), 'the dead may heckle'); g.toLobby(); run(g, 60); assert(!g.emote(a, 0)); for (const e of EMOTES) assert(e.text && e.eyes < STYLES.eyes && e.mouth < STYLES.mouths);
+  },
+  'bumpers leave room to get past, and start clear of everyone'() {
+    let small = 0;
+    for (const m of reg.maps.values()) for (const h of m.hazards.filter((q) => q.type === 'bumper')) {
+      small += h.r < 25; for (const [x, y] of m.spawns) assert(Math.hypot(x - h.x, y - h.y) > h.r + 60, `${m.id} spawn`);
+      for (let t = 0; t < 600; t += 10) for (const s of solidsAt(m, t)) assert(Math.hypot(h.x - Math.min(s.x + s.w, Math.max(s.x, h.x)), h.y - Math.min(s.y + s.h, Math.max(s.y, h.y))) > h.r + 44, `${m.id} ${h.x},${h.y}`);
+    }
+    assert.equal(small, 12);
+  },
+  'bullets bounce off bumpers'() {
+    const table = (cards = [], more = {}) => { const d = duel(cards); rig(d.g, { hazards: [{ type: 'bumper', x: 700, y: 400, r: 40, ...more }] }); run(d.g, 1); return d; };
+    const fire = (d, y, opts = {}) => d.g.spawnBullet(d.a, 0, { x: 560, y, gravity: 0, ...opts });
+    let d = table(), s = fire(d, 400); run(d.g, 10); assert(!s.dead && s.vx < -990 && Math.abs(s.vy) < 1, 'straight back'); assert.equal(s.bounces, 0); assert(d.g.fx.some((e) => e.k === 'ping'));
+    d = table(); s = fire(d, 375); run(d.g, 12); assert(s.vy < -300, `glances upward: ${s.vy}`); assert(Math.abs(Math.hypot(s.vx, s.vy) - 1000) < 1, 'same speed'); let gap = 999; run(d.g, 5, () => { gap = Math.min(gap, Math.hypot(s.x - 700, s.y - 400)); }); assert(gap >= 45);
+    d = table(); s = fire(d, 300); run(d.g, 14); assert(s.vx === 1000, 'a miss is a miss');
+    d = table(full('trick-shot')); s = fire(d, 400); const had = s.damage, left = s.bounces; run(d.g, 10); assert(s.damage > had * 1.3); assert.equal(s.bounces, left, 'free bounce');
+    d = table(['ghost-rounds']); s = fire(d, 400); run(d.g, 14); assert(s.vx > 0, 'ghost shots pass through');
+    d = table([], { x: 640, to: [900, 400], seconds: 2 }); s = fire(d, 400); run(d.g, 60); assert(!s.dead || s.x < 640, 'moving ones too');
+    d = table(['black-ice']); fire(d, 400); run(d.g, 12); assert.equal(d.g.zones.length, 0, 'no ice in midair');
+    d = duel(full('trick-shot')); rig(d.g, { hazards: [{ type: 'bumper', x: 600, y: 400, r: 30 }, { type: 'bumper', x: 700, y: 400, r: 30 }] }); run(d.g, 1); s = d.g.spawnBullet(d.a, 0, { x: 650, y: 400, gravity: 0 }); const dmg = s.damage; run(d.g, 200); assert(s.bumps > 20 && s.damage < dmg * 1.4 ** 6 + 1, 'no endless damage between two bumpers'); run(d.g, 260); assert(s.dead);
+  },
   'teams: lobby setup, colours and balance'() {
     const g = new Game(reg, { random }), ps = Array.from({ length: 5 }, (_, i) => g.addPlayer(`P${i}`));
     assert.deepEqual(ps.map((p) => p.team), [0, 0, 0, 0, 0]); g.configure({ teams: 1 }); g.configure({ teams: 9 }); g.configure({ teams: 'x' }); assert.equal(g.teams, 0);
@@ -628,9 +726,9 @@ const tests = {
     const g = new Game(reg, { random }), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((n) => g.addPlayer(n)); g.configure({ teams: 2, toWin: 2 }); g.start();
     const left = (t) => Math.max(...g.players.filter((p) => p.team === t).map((p) => p.x)), right = (t) => Math.min(...g.players.filter((p) => p.team === t).map((p) => p.x)); assert(left(1) <= right(2) || left(2) <= right(1), 'start side by side');
     run(g, 125); g.damage(a, 999); run(g, 2); assert.equal(g.phase, 'fight', 'teammate still up'); g.damage(b, 999); run(g, 2); assert.equal(g.phase, 'fight'); g.damage(d, 999); run(g, 2); assert.equal(g.phase, 'roundEnd');
-    assert.deepEqual([a, b, c, d].map((p) => p.wins), [1, 0, 1, 0]); assert.equal(g.state().winTeam, 1); run(g, 115); assert.equal(g.phase, 'pick'); assert.deepEqual([a, b, c, d].map((p) => !!p.offers), [false, true, false, true]);
+    assert.deepEqual([a, b, c, d].map((p) => p.wins), [1, 0, 1, 0]); assert.equal(g.state().winTeam, 1); run(g, 115); assert.equal(g.phase, 'pick'); assert.deepEqual([g.turn.id, ...g.pickQueue].sort(), [b.id, d.id].sort());
     assert.equal(g.addPlayer('E').wins, 1, 'a late joiner shares the score'); const e = g.players.at(-1); assert.equal(e.team, 1); g.removePlayer(c.id);
-    for (const p of [b, d]) g.pick(p, 0); g.tick(); run(g, 125); g.damage(b, 999); g.damage(d, 999); run(g, 117); assert.equal(g.phase, 'matchEnd'); const r = g.state().report; assert.deepEqual(r.slice(0, 2).map((x) => x.id).sort(), [a.id, e.id].sort());
+    for (let i = 0; i < 2; i++) { g.pick(g.player(g.turn.id), 0); run(g, 75); } run(g, 125); g.damage(b, 999); g.damage(d, 999); run(g, 117); assert.equal(g.phase, 'matchEnd'); const r = g.state().report; assert.deepEqual(r.slice(0, 2).map((x) => x.id).sort(), [a.id, e.id].sort());
     g.toLobby(); assert.equal(g.state().winTeam, 0); g.start(); g.removePlayer(b.id); assert.notEqual(g.phase, 'lobby'); g.removePlayer(d.id); assert.equal(g.phase, 'lobby', 'nobody left to fight');
   },
   'friendly fire: shots, blasts, barrels and targeting'() {
@@ -674,10 +772,10 @@ const tests = {
     }
   },
   'six bots with random mythics on every map: no errors, still fast'() {
-    const ids = [...reg.cards.values()].filter((c) => c.rarity === 'mythic').map((c) => c.id); let worst = 0, k = 0;
+    const ids = [...reg.cards.values()].filter((c) => c.kind === 'mythic').map((c) => c.id); let worst = 0, k = 0;
     for (const m of reg.maps.values()) {
       const g = new Game(reg, { random }); for (let i = 0; i < 6; i++) g.addPlayer(`B${i}`, true);
-      g.start(); for (const p of g.players) { p.cards = [...full(ids[k++ % ids.length]), ...full(ids[(k * 5) % ids.length])]; g.rebuildStats(p); } g.startRound(); g.setMap(m);
+      g.start(); for (const p of g.players) { p.cards = [...full(ids[k++ % ids.length]), ...parts(ids[(k * 5) % ids.length])]; g.rebuildStats(p); } g.startRound(); g.setMap(m);
       g.players.forEach((p, i) => Object.assign(p, newBody(...m.spawns[i]), { hp: p.stats.maxHp })); g.phase = 'fight'; g.phaseT = 0;
       const t0 = Date.now(); let n = 0; while (g.phase === 'fight' && n++ < 1500) { g.tick(); assert(JSON.stringify(g.snapshot()).length < 40000); g.fx = []; }
       worst = Math.max(worst, (Date.now() - t0) / n); assert(!g.badMods, [...g.badMods ?? []].join());

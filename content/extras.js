@@ -3,10 +3,10 @@
 import { freshShots, layMine } from './parts.js';
 
 export default function (api) {
-  api.card({ id: 'ghost-rounds', name: 'Ghost Rounds', desc: 'Shots ignore walls for the first moment of flight.', rarity: 'uncommon',
+  api.card({ id: 'ghost-rounds', name: 'Ghost Rounds', desc: 'Shots ignore walls for the first moment of flight.',
     stats: ['+Pass through terrain for 0.4s', '-10% damage'],
     apply(s) { s.ghost += 0.4; s.damage *= 0.9; } });
-  api.card({ id: 'overcharge', name: 'Overcharge', desc: 'Hold your fire for a second and the next shot hits far harder.', rarity: 'uncommon',
+  api.card({ id: 'overcharge', name: 'Overcharge', desc: 'Hold your fire for a second and the next shot hits far harder.',
     stats: ['+130% damage after 1s without shooting'],
     apply() {},
     hooks: {
@@ -25,7 +25,7 @@ export default function (api) {
       player.sinceShot += dt;
       player.fireCd = Math.max(0, player.fireCd - dt * 0.5);
     } } });
-  api.card({ id: 'mine-layer', name: 'Mine Layer', desc: 'A miss is just a trap you have not sprung yet.', rarity: 'uncommon',
+  api.card({ id: 'mine-layer', name: 'Mine Layer', desc: 'A miss is just a trap you have not sprung yet.',
     stats: ['+Shots that land leave a mine for 7s'],
     apply() {},
     hooks: { onLand({ game, player, bullet }) {

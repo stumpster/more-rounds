@@ -15,6 +15,7 @@
 // hazards  { type: 'saw' | 'ball' | 'bumper' | 'spikes' | 'fan', ... }
 
 const W = 1600;
+const SMALL = 18;   // radius of a small bumper; the default is 34
 /** Mirror the left half of a map onto the right half. */
 const mirror = (list) => list.flatMap(([x, y, w, h]) => [[x, y, w, h], [W - x - w, y, w, h]]);
 /** Same for movers, hanging platforms and hazards. Round things have no width; buttons default to 56. */
@@ -36,6 +37,7 @@ export default function (api) {
     solids: [[180, 780, 1240, 120], ...mirror([[330, 645, 220, 24], [120, 510, 200, 24]])],
     hanging: [{ x: 660, y: 520, w: 280, h: 24 }],
     walls: flip([{ x: 590, y: 680, w: 28, h: 100 }]), barrels: [{ x: 800, y: 760 }],
+    hazards: flip([{ type: 'bumper', x: 400, y: 420, r: SMALL }]),
     buttons: flip([{ x: 140, y: 510, does: 'barrels', at: [480, 800, 1000] }]),
     spawns: pairs([[230, 740], [440, 600], [720, 480]]) });
 
@@ -61,7 +63,7 @@ export default function (api) {
     movers: flip([{ x: 380, y: 380, w: 170, h: 30, to: [550, 380], seconds: 5 }]),
     hanging: [{ x: 620, y: 760, w: 360, h: 30, chainHp: 108 }],
     barrels: flip([{ x: 506, y: 620 }]),
-    hazards: [{ type: 'fan', x: 330, y: 220, w: 940, h: 270, blow: [300, 0], pulse: 6 }],
+    hazards: [{ type: 'fan', x: 330, y: 220, w: 940, h: 270, blow: [300, 0], pulse: 6 }, ...flip([{ type: 'bumper', x: 600, y: 590, r: SMALL }])],
     buttons: [{ x: 772, y: 520, does: 'drop', target: 0 }],
     spawns: pairs([[170, 700], [440, 600], [700, 720]]) });
 
@@ -69,7 +71,7 @@ export default function (api) {
     solids: [[100, 800, 1400, 100], ...mirror([[100, 520, 36, 280], [300, 660, 190, 28], [400, 500, 190, 28]]),
       [760, 610, 80, 190], [640, 370, 320, 28]],
     movers: flip([{ x: 64, y: 728, w: 72, h: 66, to: [190, 728], seconds: 4.5, mode: 'piston' }]),
-    hazards: [{ type: 'spikes', x: 760, y: 592, w: 80 }],
+    hazards: [{ type: 'spikes', x: 760, y: 592, w: 80 }, ...flip([{ type: 'bumper', x: 240, y: 440, r: SMALL }])],
     walls: flip([{ x: 560, y: 690, w: 30, h: 110 }]), barrels: flip([{ x: 520, y: 780 }]),
     buttons: [{ x: 772, y: 370, does: 'barrels', at: [300, 1300, 660, 940] }],
     spawns: pairs([[200, 760], [390, 620], [660, 760]]) });
@@ -86,7 +88,7 @@ export default function (api) {
     solids: mirror([[120, 780, 500, 120], [150, 630, 200, 24], [420, 510, 180, 24]]),
     movers: [{ x: 640, y: 700, w: 140, h: 24, to: [820, 700], seconds: 4 }],
     hanging: [{ x: 690, y: 400, w: 220, h: 24 }],
-    hazards: flip([{ type: 'saw', x: 190, y: 780, to: [560, 780], seconds: 5 }]),
+    hazards: flip([{ type: 'saw', x: 190, y: 780, to: [560, 780], seconds: 5 }, { type: 'bumper', x: 270, y: 440, r: SMALL }]),
     barrels: flip([{ x: 578, y: 490 }]),
     buttons: flip([{ x: 270, y: 630, does: 'barrels', at: [1400, 1090, 800] }]),
     spawns: pairs([[200, 590], [510, 470], [750, 360]]) });
@@ -111,7 +113,7 @@ export default function (api) {
   api.map({ id: 'foundry', name: 'The Foundry', hue: 8,
     solids: [[150, 840, 1300, 60], ...mirror([[110, 690, 250, 24], [60, 520, 150, 24]])],
     hanging: [...flip([{ x: 420, y: 570, w: 200, h: 24, chainHp: 56 }]), { x: 700, y: 450, w: 200, h: 24 }],
-    hazards: [{ type: 'spikes', x: 480, y: 822, w: 640 }, { type: 'fan', x: 480, y: 610, w: 640, h: 215, blow: [-260, 0], pulse: 7 }],
+    hazards: [{ type: 'spikes', x: 480, y: 822, w: 640 }, { type: 'fan', x: 480, y: 610, w: 640, h: 215, blow: [-260, 0], pulse: 7 }, ...flip([{ type: 'bumper', x: 320, y: 450, r: SMALL }])],
     barrels: flip([{ x: 440, y: 820 }]),
     buttons: [{ x: 90, y: 520, does: 'drop', target: 2 }, { x: 1454, y: 520, does: 'drop', target: 2 }],
     spawns: pairs([[200, 650], [520, 530], [750, 410]]) });
@@ -134,6 +136,7 @@ export default function (api) {
     walls: [...flip([{ x: 600, y: 590, w: 32, h: 210, hp: 120 }]), { x: 784, y: 470, w: 32, h: 90 }],
     barrels: flip([{ x: 700, y: 780 }, { x: 755, y: 780 }]),
     movers: flip([{ x: 460, y: 776, w: 110, h: 24, to: [460, 520], mode: 'triggered' }]),
+    hazards: flip([{ type: 'bumper', x: 510, y: 330, r: SMALL }]),   // right above the catapults
     buttons: [...flip([{ x: 380, y: 800, does: 'move', target: 0 }]), ...flip([{ x: 270, y: 450, does: 'cannon', from: [60, 470], to: [1300, 610] }])],
     spawns: pairs([[200, 760], [220, 600], [680, 520]]) });
 

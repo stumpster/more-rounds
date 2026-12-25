@@ -7,7 +7,6 @@ export default function (api) {
     id: 'example:parting-gift',
     name: 'Parting Gift',
     desc: 'You explode when you die.',
-    rarity: 'uncommon',
     stats: ['+Explode on death'],
     apply(stats) {},
     hooks: {

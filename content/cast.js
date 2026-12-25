@@ -64,3 +64,4 @@ export const CAST = [
 ];
 export const INTROS = 7;               // how many title styles public/intro.js can draw
 export const EYES = 10, MOUTHS = 10;   // how many styles public/faces.js can draw
+export const HATS = 15;                // hats and hair in public/hats.js

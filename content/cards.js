@@ -11,10 +11,10 @@ export default function (api) {
   card({ id: 'flat-shot', name: 'Flat Shot', desc: 'Less arc, more line.',
     stats: ['+50% bullet speed', '+Half bullet drop'],
     apply(s) { s.bulletSpeed *= 1.5; s.bulletGravity *= 0.5; } });
-  card({ id: 'scattergun', name: 'Scattergun', desc: 'Point it at the general area.', rarity: 'uncommon',
+  card({ id: 'scattergun', name: 'Scattergun', desc: 'Point it at the general area.',
     stats: ['+4 pellets per shot', '-55% damage each', '-Slower reload'],
     apply(s) { s.pellets += 4; s.spread += 0.3; s.damage *= 0.45; s.reloadTime += 0.3; } });
-  card({ id: 'double-tap', name: 'Double Tap', desc: 'Every trigger pull fires again.', rarity: 'uncommon',
+  card({ id: 'double-tap', name: 'Double Tap', desc: 'Every trigger pull fires again.',
     stats: ['+1 burst shot', '-5% damage'],
     apply(s) { s.burst += 1; s.damage *= 0.95; s.spread += 0.04; } });
   card({ id: 'rubber-rounds', name: 'Rubber Rounds', desc: 'Walls are suggestions.',
@@ -26,10 +26,10 @@ export default function (api) {
   card({ id: 'quick-hands', name: 'Quick Hands', desc: 'Reload before they notice.',
     stats: ['+50% faster reload', '+45% fire rate'],
     apply(s) { s.reloadTime *= 0.5; s.fireCooldown /= 1.45; } });
-  card({ id: 'bloodhound', name: 'Bloodhound', desc: 'Shots bend toward the nearest enemy.', rarity: 'rare',
+  card({ id: 'bloodhound', name: 'Bloodhound', desc: 'Shots bend toward the nearest enemy.',
     stats: ['+Homing bullets', '-20% damage', '-25% bullet speed'],
     apply(s) { s.homing += 2.6; s.damage *= 0.8; s.bulletSpeed *= 0.75; } });
-  card({ id: 'powder-keg', name: 'Powder Keg', desc: 'Shots explode on impact. The harder the shot hits, the bigger the blast.', rarity: 'uncommon',
+  card({ id: 'powder-keg', name: 'Powder Keg', desc: 'Shots explode on impact. The harder the shot hits, the bigger the blast.',
     stats: ['+Explosive bullets', '-Slower fire rate'],
     apply(s) { s.explosion += s.explosion ? 40 : 95; s.fireCooldown *= 1.4; } });
   card({ id: 'long-haul', name: 'Long Haul', desc: 'The farther it flies, the harder it lands.',
@@ -61,10 +61,10 @@ export default function (api) {
   card({ id: 'featherweight', name: 'Featherweight', desc: 'Hang in the air. Aim from there.',
     stats: ['+40% move speed', '+Floaty gravity', '+15 max HP'],
     apply(s) { s.moveSpeed *= 1.4; s.gravityScale *= 0.75; s.maxHp += 15; } });
-  card({ id: 'glass-cannon', name: 'Glass Cannon', desc: 'End it before they do.', rarity: 'uncommon',
+  card({ id: 'glass-cannon', name: 'Glass Cannon', desc: 'End it before they do.',
     stats: ['+110% damage', '-45% max HP'],
     apply(s) { s.damage *= 2.1; s.maxHp *= 0.55; } });
-  card({ id: 'second-wind', name: 'Second Wind', desc: 'Death is a setback.', rarity: 'rare',
+  card({ id: 'second-wind', name: 'Second Wind', desc: 'Death is a setback.',
     stats: ['+1 extra life at half HP', '-20% max HP'],
     apply(s) { s.lives += 1; s.maxHp *= 0.8; } });
   card({ id: 'slow-mend', name: 'Slow Mend', desc: 'Hide. Heal. Return.',
@@ -73,22 +73,22 @@ export default function (api) {
 
   // --- shield ---
   card({ id: 'mirror-polish', name: 'Mirror Polish', desc: 'Return to sender, with interest.',
-    stats: ['+75% power on reflected shots', '+Wider shield'],
-    apply(s) { s.reflectPower += 0.75; s.shieldRadius += 14; } });
+    stats: ['+75% power on reflected shots', '+Shield reaches much further out'],
+    apply(s) { s.reflectPower += 0.75; s.shieldRadius += 24; } });
   card({ id: 'steady-guard', name: 'Steady Guard', desc: 'Always one block ahead.',
     stats: ['+35% shorter shield cooldown', '+0.1s shield time'],
     apply(s) { s.shieldCooldown *= 0.65; s.shieldTime += 0.1; } });
-  card({ id: 'shockwave', name: 'Shockwave', desc: 'Your shield blasts nearby enemies away.', rarity: 'uncommon',
+  card({ id: 'shockwave', name: 'Shockwave', desc: 'Your shield blasts nearby enemies away.',
     stats: ['+Shield knockback pulse', '+20 max HP'],
     apply(s) { s.maxHp += 20; },
     hooks: { onShield({ game, player }) {
       game.blast(player.x, player.y, 190, 18, player, { knock: 3.5 });
     } } });
-  card({ id: 'blink', name: 'Blink', desc: 'Shielding teleports you toward your aim.', rarity: 'rare',
+  card({ id: 'blink', name: 'Blink', desc: 'Shielding teleports you toward your aim.',
     stats: ['+Teleport on shield'],
     apply() {},
     hooks: { onShield({ game, player }) { game.teleport(player, player.aim, 240); } } });
-  card({ id: 'porcupine', name: 'Porcupine', desc: 'Shielding fires a ring of quills.', rarity: 'uncommon',
+  card({ id: 'porcupine', name: 'Porcupine', desc: 'Shielding fires a ring of quills.',
     stats: ['+10 quills on shield', '-Slightly slower shield'],
     apply(s) { s.shieldCooldown += 0.4; },
     hooks: { onShield({ game, player }) {

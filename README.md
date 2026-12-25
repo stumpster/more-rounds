@@ -1,6 +1,8 @@
 # more-rounds
 
-A moddable multiplayer platform fighter inspired by ROUNDS. Everyone starts with a basic arcing shot and a short shield that sends shots back. The last one standing wins the round; every loser picks an upgrade. First to 5 rounds wins. The host can change the rounds to win (1 to 15) and upgrades per loss (1 to 5) in the lobby, turn friendly fire on or off, and split everyone into two or three teams.
+A moddable multiplayer platform fighter inspired by ROUNDS. Everyone starts with a basic arcing shot and a short shield that sends shots back. The last one standing wins the round; every loser picks an upgrade, one at a time while everyone watches. First to 5 rounds wins. The host can change the rounds to win (1 to 15) and upgrades per loss (1 to 5) in the lobby, turn friendly fire on or off, and split everyone into two or three teams.
+
+Each round ends with a slow-motion replay of the last kill. Everyone pressing Space skips it. Before the results, the best moment of the match is replayed as the Play of the Game; `rateKill` in `server/game.js` decides which one that is, and the rule `playOfTheGame: 0` turns it off. The rules `killCamSeconds`, `rerolls`, `pickSeconds` and `revealSeconds` change how these work, and emotes live in `shared/emotes.js`.
 
 With teams, the last team standing wins the round and every loser on the other teams picks an upgrade. Click a player's team in the lobby to change it: the host can move anyone, others only themselves. With friendly fire on, shots and explosions can hurt you and your teammates; with it off they pass you by. Barrels hurt everyone either way. Homing shots, mines and auras never go after teammates.
 
@@ -26,6 +28,8 @@ Open http://localhost:3000, create a room, and share the invite link. Rooms hold
 | S | Fall faster |
 | Left click | Shoot |
 | Right click | Shield. A shot can bounce off two shields; a third destroys it. Also blocks the pit's damage if it is up when you hit the bottom |
+| 1 to 6 | Emotes: laugh, angry, shock, cool, taunt, bored |
+| R | On your turn to pick: swap the cards you were offered, once per match |
 | M | Mute everything |
 | N | Music on or off |
 
@@ -39,7 +43,6 @@ Put a `.js` file in `mods/` and restart the server. Only the host needs it. Mods
 export default function (api) {
   api.card({
     id: 'mymod:railgun', name: 'Railgun', desc: 'No arc at all.',
-    rarity: 'rare',                       // common, uncommon, rare, combo, mythic
     requires: ['flat-shot'],              // optional: only offered to players who own these
     unique: true,                         // optional: one per player
     stats: ['+Perfectly flat shots', '-Slow reload'],   // display text
@@ -55,11 +58,11 @@ export default function (api) {
 }
 ```
 
-A card with `requires` is a combo by default, which makes it likely to show up once unlocked. List an id twice to require two copies. The built-in combos are in `content/combos.js`.
+Every normal card is equally likely to be offered. A card with `requires` is a combo, which makes it likely to show up once unlocked. List an id twice to require two copies. The built-in combos are in `content/combos.js`.
 
 `content/parts.js` has helpers for common effects: `thrust` (push a player along), `layPatch` (coat the ground), `stickBomb` and `layMine`. `content/impact.js` shows them in use.
 
-A `mythic` card is never offered. A player gets it for free as soon as they own everything in its `requires`. The built-in ones each need two combos and are in `content/mythics.js`.
+A card with `kind: 'mythic'` is never offered. A player gets it for free as soon as they own everything in its `requires`. Each player can only have one mythic per match; if a card completes two at once, one is picked at random. The built-in ones each need two combos and are in `content/mythics.js`.
 
 ### Moving map parts
 
@@ -99,7 +102,7 @@ buttons: [                                             // y is the floor; any pl
 
 Buttons accept `cooldown` in seconds. Triggered movers slide out in `seconds`, wait for `hold`, then return.
 
-`phase` (0 to 1) offsets the timing of anything that moves. Damaging hazards accept `damage`, and all but fans accept `knock`. Defaults are in `shared/world.js`.
+Bumpers throw players and bounce bullets. `phase` (0 to 1) offsets the timing of anything that moves. Damaging hazards accept `damage`, and all but fans accept `knock`. Defaults are in `shared/world.js`.
 
 Your own bullets can hit you once they have left you. Turn friendly fire off in the lobby, or set the `friendlyFire` rule to 0, to stop that, or set `bullet.ownerSafe = true` in a hook to exempt one shot.
 
@@ -131,5 +134,6 @@ Useful `game` methods: `hostile(player, other)` (use it to skip the player and t
 - `server/game.js`: match rules and combat, no networking
 - `server/index.js`: web server, rooms, WebSockets
 - `public/`: browser client (`faces.js`, `intro.js` and `music.js` are self-contained)
+- `public/hats.js`: hats and hair (update `HATS` in `content/cast.js` when you add one)
 - `content/cast.js`: nicknames for the intro; `content/roasts.js`: end-of-match roasts
 - `npm test`: simulation tests and a two-client network test

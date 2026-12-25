@@ -1,5 +1,7 @@
-// Blob faces. A face is { eyes, mouth }, picked by the server so everyone sees
+// Blob faces. A face is { eyes, mouth, hat }, picked by the server so everyone sees
 // the same one. Everything scales from the body radius r.
+
+import { drawHat } from './hats.js';
 
 const INK = '#10171c', TAU = Math.PI * 2;
 const dot = (c, x, y, r, fill = INK) => { c.fillStyle = fill; c.beginPath(); c.arc(x, y, r, 0, TAU); c.fill(); };
@@ -104,12 +106,14 @@ export function drawFace(c, r, aim, face, body, mood) {
 
 /** A whole blob, for portraits and the intro. */
 export function drawBlob(c, r, color, face, aim = 0, { gun = true, stride = 0, stretch = 0 } = {}) {
+  drawHat(c, r, aim, face, 'back');
   c.globalAlpha = 0.75;
   dot(c, -r * 0.42 + stride * r * 0.35, r * 0.86, r * 0.24, color);
   dot(c, r * 0.42 - stride * r * 0.35, r * 0.86, r * 0.24, color);
   c.globalAlpha = 1;
   c.save(); c.scale(1 + stretch, 1 - stretch); dot(c, 0, 0, r * 0.96, color); c.restore();
   drawFace(c, r, aim, face, color);
+  c.save(); c.scale(1 + stretch, 1 - stretch); drawHat(c, r, aim, face, 'front'); c.restore();
   if (!gun) return;
   c.save(); c.rotate(aim);
   c.fillStyle = '#eef3f2'; c.beginPath(); c.roundRect(r * 0.8, -r * 0.14, r * 0.95, r * 0.28, r * 0.08); c.fill();

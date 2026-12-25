@@ -156,7 +156,7 @@ function wanted({ c, w, h, p, card, u, q, calm }) {
     line(c, 'WANTED', 0, -H * 0.39, W * 0.82, H * 0.15, SERIF, '#3a2210');
     c.fillStyle = '#c9ae76'; c.fillRect(-W * 0.36, -H * 0.3, W * 0.72, H * 0.36);
     c.save(); c.beginPath(); c.rect(-W * 0.36, -H * 0.3, W * 0.72, H * 0.36); c.clip();
-    c.translate(-W * 0.05, -H * 0.1); drawBlob(c, H * 0.135, p.color, p.face, -0.25); c.restore();
+    c.translate(-W * 0.05, -H * 0.075); drawBlob(c, H * 0.115, p.color, p.face, -0.25); c.restore();
     if (q > 0.05) line(c, p.name.toUpperCase(), 0, H * 0.14, W * 0.84, H * 0.12, SERIF, '#3a2210');
     if (q > 0.3) line(c, `“${card.nick}”`, 0, H * 0.235, W * 0.8, H * 0.058, SERIF, '#8c2415');
     if (q > 0.55) { c.font = `400 ${H * 0.034}px ${SERIF}`; c.fillStyle = '#3a2210'; paragraph(c, card.line, 0, H * 0.305, W * 0.8, H * 0.042); }
@@ -284,7 +284,7 @@ function newspaper({ c, w, h, p, card, u, q, calm }) {
     const size = fitted(c, `${p.name.toUpperCase()} AT LARGE`, W * 0.92, H * 0.18); c.fillStyle = INKY; c.fillText(`${p.name.toUpperCase()} AT LARGE`, 0, -H * 0.19 + size * 0.03);
     c.fillStyle = '#cfc6b0'; c.fillRect(-W * 0.47, -H * 0.075, W * 0.44, H * 0.52);
     c.save(); c.beginPath(); c.rect(-W * 0.47, -H * 0.075, W * 0.44, H * 0.52); c.clip();
-    at(c, -W * 0.27, H * 0.18, 0, 1, () => drawBlob(c, H * 0.18, p.color, p.face, -0.2)); c.restore();
+    at(c, -W * 0.27, H * 0.23, 0, 1, () => drawBlob(c, H * 0.16, p.color, p.face, -0.2)); c.restore();
     if (q > 0.28) line(c, `Known as “${card.nick}”`, W * 0.235, -H * 0.03, W * 0.45, H * 0.065, SERIF, '#8c2415');
     if (q > 0.5) { c.font = `700 ${H * 0.042}px ${SERIF}`; c.fillStyle = INKY; paragraph(c, card.line, W * 0.235, H * 0.05, W * 0.44, H * 0.052); }
     c.fillStyle = '#1c1a1755';   // the rest of the story

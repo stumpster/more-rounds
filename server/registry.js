@@ -2,7 +2,7 @@ import { readdir } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { normalizeMap } from '../shared/world.js';
-import { BASE_STATS, RULES, RARITY_WEIGHT } from '../content/base.js';
+import { BASE_STATS, RULES, OFFER_WEIGHT } from '../content/base.js';
 import builtinCards from '../content/cards.js';
 import builtinImpact from '../content/impact.js';
 import builtinExtras from '../content/extras.js';
@@ -26,11 +26,12 @@ export function createRegistry() {
   reg.api = {
     card(c) {
       if (!c.id || !c.name || typeof c.apply !== 'function') throw new Error('a card needs id, name and apply(stats)');
-      const rarity = c.rarity ?? (c.requires?.length ? 'combo' : 'common');
-      if (!(rarity in RARITY_WEIGHT)) throw new Error(`card "${c.id}": unknown rarity "${rarity}"`);
+      if (c.rarity === 'mythic') throw new Error(`card "${c.id}": use kind: 'mythic' instead of rarity`);   // other rarities from older mods are ignored
+      const kind = c.kind ?? (c.requires?.length ? 'combo' : 'normal');
+      if (!Object.hasOwn(OFFER_WEIGHT, kind)) throw new Error(`card "${c.id}": unknown kind "${kind}"`);
       if (c.requires && !Array.isArray(c.requires)) throw new Error(`card "${c.id}": requires must be a list of card ids`);
-      if (rarity === 'mythic' && !c.requires?.length) throw new Error(`card "${c.id}": a mythic needs requires`);
-      reg.cards.set(c.id, { desc: '', stats: [], hooks: {}, requires: [], ...c, rarity });
+      if (kind === 'mythic' && !c.requires?.length) throw new Error(`card "${c.id}": a mythic needs requires`);
+      reg.cards.set(c.id, { desc: '', stats: [], hooks: {}, requires: [], ...c, kind });
     },
     removeCard(id) { reg.cards.delete(id); },
     map(m) { const map = normalizeMap(m); reg.maps.set(map.id, map); },

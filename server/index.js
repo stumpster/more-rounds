@@ -7,6 +7,7 @@ import { WebSocketServer } from 'ws';
 import { TICK } from '../shared/physics.js';
 import { createRegistry, loadMods } from './registry.js';
 import { Game } from './game.js';
+import { Reel } from './reel.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT ?? 3000);
@@ -17,7 +18,7 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const registry = createRegistry();
 await loadMods(registry, path.join(ROOT, 'mods'));
 const catalog = Object.fromEntries([...registry.cards.values()].map((c) =>
-  [c.id, { name: c.name, desc: c.desc, rarity: c.rarity, stats: c.stats, requires: c.requires }]));
+  [c.id, { name: c.name, desc: c.desc, kind: c.kind, stats: c.stats, requires: c.requires }]));
 
 // ---------- static files: only /public and /shared are reachable ----------
 
@@ -44,6 +45,8 @@ class Room {
   constructor(code) {
     this.code = code;
     this.game = new Game(registry);
+    this.reel = new Reel();
+    this.showing = false;       // has everyone been sent the Play of the Game?
     this.clients = new Map();   // ws -> player
   }
   get host() { return [...this.clients.values()][0]?.id; }
@@ -56,12 +59,17 @@ class Room {
     const state = { ...this.game.state(), host: this.host };
     for (const [ws, p] of this.clients) if (ws.readyState === 1) ws.send(JSON.stringify({ ...state, offers: p.offers }));
   }
+  sendClip(ws) { if (this.reel.clip && ws.readyState === 1) ws.send(this.reel.clip); }
   step() {
     this.game.tick();
+    const showing = this.game.phase === 'potg';
+    if (showing && !this.showing) for (const ws of this.clients.keys()) this.sendClip(ws);
+    this.showing = showing;
     if (this.game.dirty) this.sendState();
     if (this.game.tickNo % SNAP_EVERY) return;
     const snap = JSON.stringify(this.game.snapshot()).slice(0, -1);
     this.game.fx = [];
+    this.reel.add(this.game, `${snap}}`);
     for (const [ws, p] of this.clients) {
       // Skip clients whose connection is backed up instead of piling on.
       if (ws.readyState === 1 && ws.bufferedAmount < 200000) ws.send(`${snap},"me":${JSON.stringify(this.game.selfView(p))}}`);
@@ -109,6 +117,7 @@ wss.on('connection', (ws) => {
       room = target; me = p;
       room.clients.set(ws, p);
       ws.send(JSON.stringify({ t: 'joined', id: p.id, room: code, catalog }));
+      if (room.showing) room.sendClip(ws);
       room.sendState();
       return;
     }
@@ -121,7 +130,10 @@ wss.on('connection', (ws) => {
       case 'pick': g.pick(me, msg.i); break;
       case 'settings': if (isHost) g.configure({ toWin: msg.toWin, picks: msg.picks, teams: msg.teams, friendlyFire: msg.friendlyFire }); break;
       case 'team': if (isHost || msg.id === me.id) g.setTeam(g.player(msg.id), msg.team); break;
-      case 'skip': g.skipIntro(me); break;
+      case 'restyle': g.restyle(me); break;
+      case 'skip': g.skip(me); break;
+      case 'reroll': g.reroll(me); break;
+      case 'emote': g.emote(me, msg.n); break;
       case 'start': if (isHost) g.start(); break;
       case 'lobby': if (isHost && g.phase === 'matchEnd') g.toLobby(); break;
       case 'addBot':

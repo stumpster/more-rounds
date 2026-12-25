@@ -13,14 +13,14 @@ const onTouch = (lay) => {
 };
 
 export default function (api) {
-  api.card({ id: 'booster-shot', name: 'Booster Shot', desc: 'Straps a tiny rocket to whatever it hits.', rarity: 'uncommon', unique: true,
+  api.card({ id: 'booster-shot', name: 'Booster Shot', desc: 'Straps a tiny rocket to whatever it hits.', unique: true,
     stats: ['+Hits blast them away for 0.8s', '+Launches barrels', '-10% damage'],
     apply(s) { s.damage *= 0.9; },
     hooks: {
       onHit({ game, player, victim, bullet }) {
         if (bullet.tag) return;
-        const splat = has(player, 'splat'), long = has(player, 'escape-velocity');
-        thrust(game, player, victim, { angle: heading(bullet), seconds: long ? 1.5 : 0.8, splat: splat ? 32 : 0 });
+        const splat = has(player, 'splat'), long = has(player, 'escape-velocity'), crash = has(player, 'crash-landing');
+        thrust(game, player, victim, { angle: heading(bullet), seconds: long ? 1.5 : 0.8, splat: splat ? 32 : 0, crash, speed: crash ? 1060 : 760 });
       },
       onHitBarrel({ bullet, barrel }) {
         if (barrel.rocket || bullet.tag) return;
@@ -29,7 +29,7 @@ export default function (api) {
         barrel.by = bullet.owner;
       },
     } });
-  api.card({ id: 'harpoon', name: 'Harpoon', desc: 'Come here.', rarity: 'uncommon', unique: true,
+  api.card({ id: 'harpoon', name: 'Harpoon', desc: 'Come here.', unique: true,
     stats: ['+Hits drag them toward you'],
     apply() {},
     hooks: { onHit({ game, player, victim, bullet }) {
@@ -76,7 +76,7 @@ export default function (api) {
         if (lit) game.damage(p, 30 * dt, player, { quiet: true });
       } });
     }) });
-  api.card({ id: 'scorched-earth', name: 'Scorched Earth', desc: 'The floor is now, technically, lava.', rarity: 'uncommon', unique: true,
+  api.card({ id: 'scorched-earth', name: 'Scorched Earth', desc: 'The floor is now, technically, lava.', unique: true,
     stats: ['+Shots set the ground alight for 4s', '+16 damage per second'],
     apply() {},
     hooks: onTouch(({ game, player, bullet }) => {
@@ -92,7 +92,7 @@ export default function (api) {
         game.fxAdd({ k: 'bump', x: p.x, y: p.y + p.stats.size, i: p.id });
       } });
     }) });
-  api.card({ id: 'sticky-bombs', name: 'Sticky Bombs', desc: 'Shots cling to walls, floors and faces. Then they do not.', rarity: 'rare', unique: true,
+  api.card({ id: 'sticky-bombs', name: 'Sticky Bombs', desc: 'Shots cling to walls, floors and faces. Then they do not.', unique: true,
     stats: ['+Shots stick and explode after 0.9s', '-30% impact damage'],
     apply(s) { s.damage *= 0.7; },
     hooks: {

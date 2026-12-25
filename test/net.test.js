@@ -49,9 +49,16 @@ try {
   await until(() => a.state.phase === 'pick', 'pick phase', 30000);
   clearInterval(walk);
   assert.equal(a.state.offers, null);
-  assert.equal(b.state.offers.length, 4);
+  assert.equal(b.state.offers.length, 3);
+  assert.deepEqual(a.state.turn.offers, b.state.offers, 'Ann sees the same cards');
+  a.say({ t: 'pick', i: 0 }); a.say({ t: 'reroll' }); a.say({ t: 'emote', n: 1 });   // not Ann's turn, but Ann can heckle
+  await until(() => b.snap.fx.some((e) => e.k === 'emote' && e.n === 1), 'the emote');
+  const before = b.state.offers.join();
+  b.say({ t: 'reroll' });
+  await until(() => b.state.offers.join() !== before, 'new cards');
   b.say({ t: 'pick', i: 2 });
-  await until(() => b.state.offers && b.state.players[1].picksLeft === 1, 'second pick');
+  await until(() => a.state.turn?.chosen === 2, 'Ann to see the choice');
+  await until(() => b.state.offers && b.state.turn.n === 2, 'second pick');
   b.say({ t: 'pick', i: 0 });
   await until(() => a.state.round === 2, 'round 2');
   assert.equal(a.state.players.find((p) => p.name === 'Bob').cards.length, 2);

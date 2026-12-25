@@ -37,9 +37,10 @@ button:disabled { opacity: .45; cursor: default; }
 #roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 #roster li { display: flex; align-items: center; gap: 10px; }
 #roster small { color: var(--dim); }
-.portrait { width: 38px; height: 38px; flex: none; }
+.portrait { width: 52px; height: 52px; margin: -4px 0; flex: none; }
 #skip { position: fixed; right: 20px; bottom: 16px; z-index: 1; font-size: 14px; color: #fff; background: #000a; padding: 6px 12px; border-radius: 6px; }
 .keys { margin: 0; display: grid; gap: 4px; font-size: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
+.keys dt { flex: none; }
 .keys div { display: flex; gap: 12px; }
 .keys dt { width: 105px; font-weight: 600; }
 .keys dd { margin: 0; color: var(--dim); }
@@ -71,16 +72,30 @@ button:disabled { opacity: .45; cursor: default; }
 .roast .worst, .roast .worst dd { color: var(--bad); }
 @media (max-width: 720px) { .roast { width: min(100%, 340px); } }
 
+#banner.cam { top: auto; bottom: 0; height: 9vh; display: flex; align-items: center; justify-content: center; font-size: min(4.6vh, 3.4vw); text-shadow: none; }
+.emote { position: fixed; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 12px 4px 5px; border-radius: 22px; background: #fff; color: #10171c; font-weight: 700; pointer-events: none; }
+.emote canvas { width: 36px; height: 36px; }
+
 #picks { background: #0b1114d9; }
+body.picking #hud { z-index: 1; }
+body.picking #hud .who.out { opacity: 1; }
+#pickTitle { text-align: center; }
+#pickFace { width: 96px; height: 96px; flex: none; }
+#reroll { margin-top: 8px; }
+.card:disabled { opacity: 1; }
+.card:disabled:hover { transform: none; background: var(--panel); border-color: var(--line); }
+#cards .card.taken, #cards .card.taken:hover { border-color: #fff; background: #2b3b46; transform: scale(1.05); box-shadow: 0 0 30px #ffffff40; }
+#cards .card.passed { opacity: .3; }
 #cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; margin-top: 14px; }
 .card { width: 220px; min-height: 270px; padding: 18px; display: flex; flex-direction: column; gap: 10px; text-align: left; white-space: normal; font-weight: 400; background: var(--panel); border: 2px solid var(--line); border-radius: 12px; transition: transform .12s, border-color .12s; }
 .card:hover, .card:focus-visible { transform: translateY(-6px); background: #22303a; border-color: var(--r); }
 .card b { font-size: 21px; line-height: 1.1; }
-.card .rarity { color: var(--r); font-size: 13px; display: flex; justify-content: space-between; }
+.card .kind { color: var(--r); font-size: 13px; min-height: 1.45em; display: flex; }
+.card .kind span { margin-left: auto; }
 .card .desc { color: var(--dim); font-size: 14px; }
 .card ul { list-style: none; margin: auto 0 0; padding: 0; font-size: 14px; display: grid; gap: 3px; }
 .card .up { color: var(--good); } .card .down { color: var(--bad); }
-.common { --r: #a3b3b9; } .uncommon { --r: #4db5ff; } .rare { --r: #ffd23f; } .combo { --r: #ff8fc0; }
+.card { --r: #a3b3b9; } .card.combo { --r: #ff8fc0; }
 .card.combo { border-color: var(--r); }
 .card .builds { color: #ff8fc0; font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .card .builds::before { content: ''; width: 7px; height: 7px; background: currentColor; transform: rotate(45deg); }

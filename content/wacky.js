@@ -1,7 +1,7 @@
 // Upgrades that change how you play rather than how hard you hit.
 
 export default function (api) {
-  const card = (c) => api.card({ rarity: 'uncommon', ...c });
+  const { card } = api;
 
   // --- gun ---
   card({ id: 'sawed-off', name: 'Sawed-Off', desc: 'Your gun is now a shotgun. Introduce yourself in person.',
@@ -52,7 +52,7 @@ export default function (api) {
         b.r = Math.min(40, b.r * (0.6 + roll * 0.5));
       }
     } } });
-  card({ id: 'switcheroo', name: 'Switcheroo', desc: 'Hit someone and you trade places. Mind the pit.', rarity: 'rare',
+  card({ id: 'switcheroo', name: 'Switcheroo', desc: 'Hit someone and you trade places. Mind the pit.',
     stats: ['+Swap positions on hit', '+40% damage'],
     apply(s) { s.damage *= 1.4; },
     hooks: { onHit({ game, player, victim }) { game.swap(player, victim); } } });
