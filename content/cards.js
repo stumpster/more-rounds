@@ -76,8 +76,8 @@ export default function (api) {
     stats: ['+75% power on reflected shots', '+Wider shield'],
     apply(s) { s.reflectPower += 0.75; s.shieldRadius += 14; } });
   card({ id: 'steady-guard', name: 'Steady Guard', desc: 'Always one block ahead.',
-    stats: ['+35% shorter shield cooldown', '+0.15s shield time'],
-    apply(s) { s.shieldCooldown *= 0.65; s.shieldTime += 0.15; } });
+    stats: ['+35% shorter shield cooldown', '+0.1s shield time'],
+    apply(s) { s.shieldCooldown *= 0.65; s.shieldTime += 0.1; } });
   card({ id: 'shockwave', name: 'Shockwave', desc: 'Your shield blasts nearby enemies away.', rarity: 'uncommon',
     stats: ['+Shield knockback pulse', '+20 max HP'],
     apply(s) { s.maxHp += 20; },

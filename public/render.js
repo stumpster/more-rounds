@@ -295,6 +295,32 @@ function drawBarrel({ x, y, lit }, secs) {
   ctx.restore();
 }
 
+/** Coatings on the ground, drawn around the middle of their surface. */
+const PATCHES = {
+  ice(r) {
+    ctx.fillStyle = '#c9f3ff'; ctx.beginPath(); ctx.roundRect(-r, -4, r * 2, 9, 4); ctx.fill();
+    ctx.fillStyle = '#ffffff'; for (let x = -r + 12; x < r - 14; x += 34) ctx.fillRect(x, -2, 14, 2);
+  },
+  tar(r, secs) {
+    ctx.fillStyle = '#15100f'; ctx.beginPath(); ctx.roundRect(-r, -5, r * 2, 11, 5); ctx.fill();
+    ctx.fillStyle = '#4a3d3a';
+    for (let i = 0; i < 4; i++) { const f = (secs * 0.7 + i * 0.27) % 1; circle(-r * 0.7 + i * r * 0.46, -4, 5 * Math.sin(f * Math.PI)); ctx.fill(); }
+  },
+  fire(r, secs, at) {
+    for (const [c, k] of [['#ff6a1f', 1], ['#ffd35c', 0.55]]) {
+      ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(-r, 3);
+      for (let x = -r; x < r; x += 16) { const h = (18 + 11 * Math.sin(secs * 13 + (x + at) * 1.7)) * k; ctx.lineTo(x + 8, -h); ctx.lineTo(Math.min(r, x + 16), 0); }
+      ctx.lineTo(r, 3); ctx.fill();
+    }
+  },
+  spring(r) {
+    ctx.strokeStyle = '#aab6bb'; ctx.lineWidth = 3; ctx.beginPath();
+    for (let i = 0; i <= 6; i++) ctx.lineTo((i % 2 ? 1 : -1) * r * 0.45, -i * 2.2);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.roundRect(-r, -20, r * 2, 7, 3); ctx.fill();
+  },
+};
+
 function drawZones({ zones = [], players, time = 0 }) {
   const secs = time * TICK;
   for (const z of zones) {
@@ -306,8 +332,36 @@ function drawZones({ zones = [], players, time = 0 }) {
       ctx.fillStyle = '#fff'; circle(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, 3); ctx.fill();
       continue;
     }
-    const [type, x, y, r, t, color = '#fff'] = z;
-    if (type === 'mine') {
+    if (z[0] === 'thruster') {
+      const p = players.find((o) => o.i === z[2]), to = players.find((o) => o.i === z[3]);
+      if (!p?.al) continue;
+      const R = p.info.stats.size;
+      if (to) {   // harpoon line
+        ctx.lineWidth = 3; ctx.lineCap = 'round'; ctx.strokeStyle = '#d9e2e4';
+        ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(to.x, to.y); ctx.stroke();
+        continue;
+      }
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(z[1]);
+      const jet = R + 26 + Math.sin(secs * 70) * 8;
+      for (const [len, w, c] of [[jet, 11, '#ff7a2f'], [jet * 0.8, 6, '#ffe08a']]) {
+        ctx.fillStyle = c; ctx.beginPath(); ctx.moveTo(-R, -w); ctx.lineTo(-R - len, 0); ctx.lineTo(-R, w); ctx.fill();
+      }
+      ctx.fillStyle = '#c3ccd0'; ctx.beginPath(); ctx.roundRect(-R - 8, -11, 22, 22, 5); ctx.fill();
+      ctx.fillStyle = '#d8432f'; ctx.fillRect(-R + 6, -11, 5, 22);
+      ctx.restore();
+      continue;
+    }
+    const [type, x, y, r, t, color = '#fff', tilt = 0] = z;
+    if (PATCHES[type]) {
+      ctx.save(); ctx.translate(x, y); ctx.rotate(tilt); ctx.globalAlpha = Math.min(1, t * 1.5);
+      PATCHES[type](r, secs, x);
+      ctx.restore();
+      continue;
+    }
+    if (type === 'sticky') {
+      ctx.fillStyle = color; circle(x, y, 9); ctx.fill();
+      ctx.fillStyle = Math.sin((1 - t) ** 2 * 60) > 0 ? '#fff' : '#ff3b2f'; circle(x, y, 5); ctx.fill();
+    } else if (type === 'mine') {
       ctx.fillStyle = '#2b363c'; circle(x, y, 11); ctx.fill();
       ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.stroke();
       ctx.fillStyle = Math.sin(secs * 9) > 0 ? '#ff6a5e' : '#5a2622'; circle(x, y, 4); ctx.fill();

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { normalizeMap } from '../shared/world.js';
 import { BASE_STATS, RULES, RARITY_WEIGHT } from '../content/base.js';
 import builtinCards from '../content/cards.js';
+import builtinImpact from '../content/impact.js';
 import builtinExtras from '../content/extras.js';
 import builtinMythics from '../content/mythics.js';
 import builtinCombos from '../content/combos.js';
@@ -41,6 +42,7 @@ export function createRegistry() {
   builtinCards(reg.api);
   builtinWacky(reg.api);
   builtinExtras(reg.api);
+  builtinImpact(reg.api);
   builtinCombos(reg.api);
   builtinMythics(reg.api);
   builtinMaps(reg.api);

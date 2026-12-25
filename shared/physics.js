@@ -22,6 +22,7 @@ export function newBody(x = 0, y = 0) {
     coyote: 0, wallT: 0, wallDir: 0, airJumps: 0,
     jumpBuf: 0, jumpHeld: false, rising: false,
     slowT: 0, slowAmt: 0, frozenT: 0, flyT: 0, fell: false,
+    iceT: 0, floatT: 0, pushT: 0, pushX: 0, pushY: 0,   // sliding, weightless, or driven at a velocity
     on: -1, onX: 0, onY: 0,      // solid underfoot, and where it was when we last looked
                                  // (on a hanging platform: where we are, in its own frame)
     crushed: false,
@@ -165,7 +166,9 @@ export function stepPlayer(p, bits, st, solids, fans = [], pitY = WORLD.h) {
   }
 
   const onGround = p.coyote === COYOTE;
-  const accel = dir ? (onGround ? 5200 : 3300) : (onGround ? 4200 : 1100);
+  const grip = p.iceT > 0 && onGround ? 0.07 : 1;
+  p.iceT = Math.max(0, p.iceT - dt);
+  const accel = (dir ? (onGround ? 5200 : 3300) : (onGround ? 4200 : 1100)) * grip;
   p.vx = approach(p.vx, dir * st.moveSpeed * slow + wind, accel * dt);
 
   // Jumping: buffered presses, coyote time, wall jumps, then air jumps.
@@ -194,7 +197,13 @@ export function stepPlayer(p, bits, st, solids, fans = [], pitY = WORLD.h) {
   if (p.vy >= 0) p.rising = false;
 
   if (flying) p.vy = approach(p.vy, ((bits & BTN.DOWN ? 1 : 0) - (jump ? 1 : 0)) * st.moveSpeed * 1.2, 4200 * dt);
-  else p.vy += GRAVITY * st.gravityScale * (bits & BTN.DOWN ? 1.7 : 1) * dt;
+  else p.vy += GRAVITY * (p.floatT > 0 ? -0.18 : st.gravityScale * (bits & BTN.DOWN ? 1.7 : 1)) * dt;
+  p.floatT = Math.max(0, p.floatT - dt);
+  if (p.pushT > 0) {
+    p.pushT = Math.max(0, p.pushT - dt);
+    p.vx = approach(p.vx, p.pushX, 7500 * dt);
+    p.vy = approach(p.vy, p.pushY, 7500 * dt);
+  }
   if (p.wallDir && p.wallT > 0 && dir === p.wallDir && p.vy > WALL_SLIDE) p.vy = WALL_SLIDE;
   if (st.glide && jump && !(bits & BTN.DOWN) && p.vy > GLIDE_FALL) p.vy = GLIDE_FALL;
   p.vy = Math.min(p.vy, MAX_FALL);
