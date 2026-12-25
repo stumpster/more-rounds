@@ -119,6 +119,7 @@ wss.on('connection', (ws) => {
         if (Number.isSafeInteger(msg.s) && Number.isInteger(msg.m) && Number.isFinite(msg.a)) g.queueInput(me, msg.s, msg.m & 63, msg.a);
         break;
       case 'pick': g.pick(me, msg.i); break;
+      case 'settings': if (isHost) g.configure({ toWin: msg.toWin, picks: msg.picks }); break;
       case 'start': if (isHost) g.start(); break;
       case 'lobby': if (isHost && g.phase === 'matchEnd') g.toLobby(); break;
       case 'addBot':

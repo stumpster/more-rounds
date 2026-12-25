@@ -1,6 +1,6 @@
 # more-rounds
 
-A moddable multiplayer platform fighter inspired by ROUNDS. Everyone starts with a basic arcing shot and a short shield that sends shots back. The last one standing wins the round; every loser picks an upgrade. First to 5 rounds wins. After 60 seconds the pit rises and swallows the level.
+A moddable multiplayer platform fighter inspired by ROUNDS. Everyone starts with a basic arcing shot and a short shield that sends shots back. The last one standing wins the round; every loser picks an upgrade. First to 5 rounds wins. The host can change the rounds to win (1 to 15) and upgrades per loss (1 to 5) in the lobby. After 60 seconds the pit rises and swallows the level.
 
 ## Play
 

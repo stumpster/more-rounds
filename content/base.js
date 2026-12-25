@@ -32,9 +32,10 @@ export const BASE_STATS = {
 };
 
 export const RULES = {
-  roundsToWin: 5,
+  roundsToWin: 5,         // default; the host can change this in the lobby
+  picksPerRound: 1,       // upgrades each loser takes; also a lobby setting
   cardsOffered: 4,
-  pickSeconds: 25,
+  pickSeconds: 25,        // per upgrade
   countdownSeconds: 2,
   roundEndSeconds: 1.8,
   suddenDeathAfter: 60,   // seconds; then the pit rises and swallows the level

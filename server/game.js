@@ -21,7 +21,7 @@ const round1 = (v) => Math.round(v * 10) / 10;
 export class Game {
   constructor(registry, { random = Math.random } = {}) {
     this.reg = registry;
-    this.rules = registry.rules;
+    this.rules = { ...registry.rules };   // each room can have its own settings
     this.random = random;
     this.players = [];
     this.bullets = [];
@@ -63,7 +63,7 @@ export class Game {
       shieldT: 0, shieldCd: 0, shieldHeld: false, echoes: [], dots: [], hazardT: 0,
       sunT: 0, parryT: 0, thawT: 0, pitT: 0, blinkFrom: null, mem: {},   // mem: scratch space for cards, wiped each round
       queue: [], ack: 0, starved: 0,
-      offers: null, botThink: {},
+      offers: null, picksLeft: 0, botThink: {},
     };
     this.rebuildStats(p);
     this.players.push(p);
@@ -129,6 +129,15 @@ export class Game {
     this.dirty = true;
   }
 
+  /** Lobby settings from the host. Ignores anything that is not a sensible whole number. */
+  configure({ toWin, picks }) {
+    if (this.phase !== 'lobby') return false;
+    if (Number.isInteger(toWin)) this.rules.roundsToWin = clamp(toWin, 1, 15);
+    if (Number.isInteger(picks)) this.rules.picksPerRound = clamp(picks, 1, 5);
+    this.dirty = true;
+    return true;
+  }
+
   start() {
     if (this.phase !== 'lobby' || this.players.length < 2) return false;
     for (const p of this.players) { p.wins = 0; p.cards = []; this.rebuildStats(p); }
@@ -179,10 +188,11 @@ export class Game {
   startPicks() {
     this.mythics = [];
     for (const p of this.players) {
-      p.offers = p.id === this.lastWinner ? null : this.rollOffers(p);
+      p.picksLeft = p.id === this.lastWinner ? 0 : this.rules.picksPerRound;
+      p.offers = p.picksLeft ? this.rollOffers(p) : null;
       p.botThink.pickT = 0.8 + this.random() * 1.5;
     }
-    this.setPhase('pick', this.rules.pickSeconds);
+    this.setPhase('pick', this.rules.pickSeconds * this.rules.picksPerRound);
   }
 
   rollOffers(p) {
@@ -234,6 +244,10 @@ export class Game {
     p.offers = null;
     this.awardMythics(p);
     this.rebuildStats(p);
+    if (--p.picksLeft > 0) {
+      p.offers = this.rollOffers(p);
+      p.botThink.pickT = 0.5 + this.random() * 0.7;
+    }
     this.dirty = true;
     return true;
   }
@@ -325,7 +339,9 @@ export class Game {
       case 'pick': {
         for (const p of this.players) {
           if (!p.offers) continue;
-          if (expired || (p.bot && (p.botThink.pickT -= dt) <= 0)) this.pick(p, Math.floor(this.random() * p.offers.length));
+          const auto = () => this.pick(p, Math.floor(this.random() * p.offers.length));
+          if (expired) while (p.offers && auto());
+          else if (p.bot && (p.botThink.pickT -= dt) <= 0) auto();
         }
         if (this.players.every((p) => !p.offers)) this.startRound();
         break;
@@ -816,11 +832,11 @@ export class Game {
   state() {
     return {
       t: 'state', phase: this.phase, round: this.roundNo, winner: this.lastWinner,
-      toWin: this.rules.roundsToWin, pitAfter: this.rules.suddenDeathAfter,
+      toWin: this.rules.roundsToWin, picks: this.rules.picksPerRound, pitAfter: this.rules.suddenDeathAfter,
       map: this.map, mythics: this.mythics,
       players: this.players.map((p) => ({
         id: p.id, name: p.name, bot: p.bot, color: p.color, wins: p.wins, cards: p.cards,
-        picking: !!p.offers, active: p.active, stats: p.stats,
+        picking: !!p.offers, picksLeft: p.offers ? p.picksLeft : 0, active: p.active, stats: p.stats,
       })),
     };
   }

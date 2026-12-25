@@ -14,7 +14,9 @@ p { color: var(--dim); }
 .row { display: flex; gap: 10px; align-items: end; }
 .grow { flex: 1; }
 label { display: grid; gap: 5px; font-size: 14px; color: var(--dim); min-width: 0; }
-input { width: 100%; font: inherit; font-size: 17px; color: var(--text); background: var(--ink); border: 2px solid var(--line); border-radius: 8px; padding: 9px 11px; user-select: text; }
+input, select { width: 100%; font: inherit; font-size: 17px; color: var(--text); background: var(--ink); border: 2px solid var(--line); border-radius: 8px; padding: 9px 11px; user-select: text; }
+select:disabled { opacity: 1; color: var(--text); appearance: none; }
+#hud .score { font-size: 13px; }
 #code { text-transform: uppercase; }
 button { font: inherit; font-weight: 600; color: var(--text); background: #2a3841; border: 0; border-radius: 8px; padding: 11px 15px; cursor: pointer; white-space: nowrap; }
 button:hover { background: #364751; }

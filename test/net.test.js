@@ -35,6 +35,9 @@ try {
   b.say({ t: 'start' });                       // not the host
   await until(() => b.state?.players.length === 2, 'both in lobby');
   assert.equal(a.state.phase, 'lobby');
+  b.say({ t: 'settings', toWin: 9, picks: 5 });  // not the host either
+  a.say({ t: 'settings', toWin: 3, picks: 2 });
+  await until(() => b.state.toWin === 3 && b.state.picks === 2, 'settings to reach everyone');
   a.say({ t: 'start' });
   await until(() => a.snap?.ph === 'fight', 'fight');
 
@@ -46,8 +49,10 @@ try {
   assert.equal(a.state.offers, null);
   assert.equal(b.state.offers.length, 4);
   b.say({ t: 'pick', i: 2 });
+  await until(() => b.state.offers && b.state.players[1].picksLeft === 1, 'second pick');
+  b.say({ t: 'pick', i: 0 });
   await until(() => a.state.round === 2, 'round 2');
-  assert.equal(a.state.players.find((p) => p.name === 'Bob').cards.length, 1);
+  assert.equal(a.state.players.find((p) => p.name === 'Bob').cards.length, 2);
   b.ws.close();
   await until(() => a.state.phase === 'lobby', 'lobby after Bob leaves');
   console.log('ok   two clients: join, fight, pick, leave');

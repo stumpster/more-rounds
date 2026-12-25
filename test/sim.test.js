@@ -414,6 +414,18 @@ const tests = {
       assert.equal(a.hp, a.stats.maxHp); assert.equal(b.hp, b.stats.maxHp);
     }
   },
+  'lobby settings: rounds to win and upgrades per loss, per room'() {
+    const g = new Game(reg, { random }), a = g.addPlayer('A'), b = g.addPlayer('B'), c = g.addPlayer('C', true);
+    g.configure({ toWin: 2, picks: 3 }); assert.deepEqual([g.rules.roundsToWin, g.rules.picksPerRound], [2, 3]);
+    g.configure({ toWin: 'x', picks: 2.5 }); g.configure({}); assert.deepEqual([g.rules.roundsToWin, g.rules.picksPerRound], [2, 3]);
+    g.configure({ toWin: 999, picks: -4 }); assert.deepEqual([g.rules.roundsToWin, g.rules.picksPerRound], [15, 1]);
+    assert.equal(new Game(reg).rules.roundsToWin, 5, 'other rooms unaffected');
+    g.configure({ toWin: 2, picks: 3 }); g.start(); assert.equal(g.configure({ toWin: 9 }), false, 'locked once playing');
+    const lose = () => { run(g, 600, () => { if (g.phase === 'fight') { g.damage(b, 1e6, null, { pierceShield: true }); b.livesLeft = c.livesLeft = 0; g.damage(b, 1e6, null, { pierceShield: true }); g.damage(c, 1e6, null, { pierceShield: true }); g.damage(c, 1e6, null, { pierceShield: true }); } }); };
+    lose(); assert.equal(g.phase, 'pick'); assert.equal(a.offers, null); assert.equal(c.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'bot took all three');
+    g.pick(b, 0); assert(b.offers?.length === 4); g.pick(b, 0); assert(b.offers); run(g, 60 * 80); assert.equal(b.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'timeout fills the rest');
+    const e = new Game(reg, { random }); e.addPlayer('A'); const l = e.addPlayer('B'); e.configure({ toWin: 1 }); e.start(); run(e, 125); e.damage(l, 999); run(e, 115); assert.equal(e.phase, 'matchEnd');
+  },
   'hazards: saw and spikes hurt, bumper only bounces, shield blocks damage, fan lifts'() {
     let d = duel(); rig(d.g, { hazards: [{ type: 'saw', x: 380, y: 800 }] }); run(d.g, 2); assert.equal(d.a.hp, 70); assert(d.a.vx > 0);
     run(d.g, 10); assert.equal(d.a.hp, 70, 'not every tick');

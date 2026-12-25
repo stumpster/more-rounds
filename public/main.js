@@ -66,6 +66,7 @@ function receive(m) {
     const newRound = state?.round !== m.round;
     // Keep the same map object all round: worked-out platform motion is stored against it.
     if (!newRound && state.map.id === m.map.id) m.map = state.map;
+    if (m.offers && m.offers.join() !== offers?.join()) offersAt = performance.now();
     state = m; offers = m.offers;
     if (newRound) { clearEffects(); snaps = []; worldT = 0; }
     refreshUI();
@@ -223,6 +224,14 @@ requestAnimationFrame(frame);
 $('start').onclick = () => send({ t: 'start' });
 $('addBot').onclick = () => send({ t: 'addBot' });
 $('removeBot').onclick = () => send({ t: 'removeBot' });
+const sendSettings = () => send({ t: 'settings', toWin: Number($('toWin').value), picks: Number($('picksPer').value) });
+$('toWin').onchange = $('picksPer').onchange = sendSettings;
+function showSetting(id, value, max, editable) {
+  const box = $(id), top = Math.max(max, value);
+  if (box.options.length !== top) box.replaceChildren(...Array.from({ length: top }, (_, i) => new Option(i + 1, i + 1)));
+  box.value = value;
+  box.disabled = !editable;
+}
 $('copy').onclick = async () => {
   let done = false;
   try { await navigator.clipboard.writeText(location.href); done = true; } catch {
@@ -234,8 +243,10 @@ $('copy').onclick = async () => {
   setTimeout(() => { $('copy').textContent = 'Copy invite link'; }, 1600);
 };
 
+let offersAt = 0;   // when the current cards appeared
 function choose(i) {
-  if (!offers?.[i]) return;
+  // With several picks in a row, a double click must not take a card from the next set.
+  if (!offers?.[i] || performance.now() - offersAt < 350) return;
   send({ t: 'pick', i });
   offers = null;
 }
@@ -262,6 +273,8 @@ function refreshUI() {
       li.append(dot, el('span', '', p.name), el('small', '', tags));
       return li;
     }));
+    showSetting('toWin', state.toWin, 15, isHost);
+    showSetting('picksPer', state.picks, 5, isHost);
     show('hostControls', isHost);
     $('start').disabled = players.length < 2;
     $('removeBot').disabled = !players.some((p) => p.bot);
@@ -273,7 +286,8 @@ function refreshUI() {
     const box = el('div', 'who'), name = el('div', 'name', p.name), pips = el('span', 'pips');
     box.dataset.id = p.id;
     box.style.setProperty('--c', p.color);
-    for (let i = 0; i < state.toWin; i++) pips.append(el('i', i < p.wins ? 'on' : ''));
+    if (state.toWin > 7) pips.append(el('span', 'score', `${p.wins}/${state.toWin}`));
+    else for (let i = 0; i < state.toWin; i++) pips.append(el('i', i < p.wins ? 'on' : ''));
     name.append(pips);
     const counts = new Map();
     for (const id of p.cards) counts.set(id, (counts.get(id) ?? 0) + 1);
@@ -287,7 +301,7 @@ function refreshUI() {
   if (phase === 'pick') {
     const me = info(myId);
     const waiting = players.filter((p) => p.picking).map((p) => p.name);
-    $('pickTitle').textContent = me.picking ? 'You lost the round. Take an upgrade.'
+    $('pickTitle').textContent = me.picking ? (state.picks > 1 ? `You lost the round. Take upgrade ${state.picks - me.picksLeft + 1} of ${state.picks}.` : 'You lost the round. Take an upgrade.')
       : state.winner === myId ? 'You won the round'
         : mythicOf(myId) ? `Mythic unlocked: ${mythicOf(myId).name}` : 'Upgrade taken';
     $('pickNote').dataset.text = me.picking ? '' : `Waiting for ${waiting.join(', ')}`;
