@@ -1,5 +1,8 @@
 import { WORLD, TICK } from '/shared/physics.js';
-import { drawFace } from './faces.js';
+import { EMOTES, EMOTE_SECONDS } from '/shared/emotes.js';
+import { drawBlob, drawFace } from './faces.js';
+import { drawHat, hatHeight } from './hats.js';
+import { drawPotgFrame, drawPotgTitle } from './potg.js';
 import { drawIntro } from './intro.js';
 import { chainLine } from '/shared/slab.js';
 import { hazardAt, solidsAt, windAt } from '/shared/world.js';
@@ -9,6 +12,7 @@ const ctx = canvas.getContext('2d');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const view = { s: 1, x: 0, y: 0 };
 let beams = [], particles = [], rings = [], texts = [], shake = 0;
+const emotes = new Map();      // player id -> { n, t }
 const flash = new Map();       // player id -> seconds of white flash left
 const TAU = Math.PI * 2;
 
@@ -36,6 +40,7 @@ const kick = (n) => { if (!calm.matches) shake = Math.min(26, shake + n); };
 export function effect(e, player) {
   const c = player?.color ?? '#fff';
   switch (e.k) {
+    case 'emote': emotes.set(e.i, { n: e.n, t: EMOTE_SECONDS }); break;
     case 'shot': burst(e.x + Math.cos(e.a) * 38, e.y + Math.sin(e.a) * 38, '#ffe9b8', 5, 260, { angle: e.a, spread: 0.5, life: 0.16 }); break;
     case 'tick': burst(e.x, e.y, e.c, 5, 170, { size: 3, life: 0.25 }); break;
     case 'hit':
@@ -52,6 +57,7 @@ export function effect(e, player) {
       burst(e.x, e.y, c, 18, 420); flash.set(e.i, 0.12); kick(8);
       texts.push({ x: e.x, y: e.y - 30, text: e.d, t: 0.8, color: '#ffb0a8' });
       break;
+    case 'ping': burst(e.x, e.y, '#ffd23f', 6, 240, { size: 3, life: 0.25 }); rings.push({ x: e.x, y: e.y, r: 26, t: 0.18, life: 0.18, color: '#ffd23f' }); break;
     case 'bump': rings.push({ x: e.x, y: e.y, r: 60, t: 0.25, life: 0.25, color: '#ffd23f' }); kick(3); break;
     case 'chain': burst(e.x, e.y, '#ffe9b8', 8, 260, { size: 3, life: 0.25 }); break;
     case 'snap': for (let f = 0; f <= 1; f += 0.05) burst(e.x + (e.x2 - e.x) * f, e.y + (e.y2 - e.y) * f, '#c9d3d6', 1, 200, { size: 5, life: 0.8 }); kick(4); break;
@@ -68,7 +74,7 @@ export function effect(e, player) {
     case 'blink': burst(e.x, e.y, c, 18, 200, { life: 0.35 }); break;
   }
 }
-export function clearEffects() { beams = []; particles = []; rings = []; texts = []; flash.clear(); }
+export function clearEffects() { beams = []; particles = []; rings = []; texts = []; flash.clear(); emotes.clear(); }
 
 const BUTTON_COLORS = ['#ffd23f', '#5fe0c0', '#ff7ad0', '#8fb8ff'];
 const buttonColor = (i) => BUTTON_COLORS[i % BUTTON_COLORS.length];
@@ -85,6 +91,8 @@ function drawPlayer(p, info, isMe) {
     g.addColorStop(0, '#fff3b0'); g.addColorStop(0.35, '#ffb03ab0'); g.addColorStop(1, '#ff6a1f00');
     ctx.fillStyle = g; circle(0, 0, 165); ctx.fill();
   }
+
+  ctx.save(); ctx.scale(1 - stretch, 1 + stretch); drawHat(ctx, r, p.a, info.face, 'back'); ctx.restore();
 
   // feet
   const stride = Math.abs(p.vy) < 40 ? Math.sin(p.x / 14) * Math.min(1, Math.abs(p.vx) / 200) : 0.6;
@@ -105,7 +113,10 @@ function drawPlayer(p, info, isMe) {
 
   // the face follows the aim
   const blink = (performance.now() / 1000 + p.i * 1.7) % 4.3 < 0.13;
-  drawFace(ctx, r, p.a, info.face, c, flash.has(p.i) ? 'hurt' : blink || p.fx & 4 ? 'blink' : '');
+  const mood = EMOTES[emotes.get(p.i)?.n];
+  drawFace(ctx, r, p.a, mood ?? info.face, c, flash.has(p.i) ? 'hurt' : (blink && !mood) || p.fx & 4 ? 'blink' : '');
+
+  ctx.save(); ctx.scale(1 - stretch, 1 + stretch); drawHat(ctx, r, p.a, info.face, 'front'); ctx.restore();
 
   // gun
   ctx.rotate(p.a);
@@ -125,7 +136,7 @@ function drawPlayer(p, info, isMe) {
   }
 
   // health bar, with shield readiness beneath it
-  const w = 58, y = -r - 24, hp = Math.max(0, p.h / info.stats.maxHp);
+  const w = 58, y = -r - 24 - hatHeight(info.face, r) * 0.9, hp = Math.max(0, p.h / info.stats.maxHp);
   ctx.fillStyle = '#0009'; ctx.fillRect(-w / 2 - 2, y - 2, w + 4, 11);
   ctx.fillStyle = hp > 0.3 ? c : '#ff6a5e'; ctx.fillRect(-w / 2, y, w * hp, 7);
   ctx.fillStyle = p.c > 0 ? '#ffffff70' : '#fff'; ctx.fillRect(-w / 2, y + 11, w * (1 - p.c), 3);
@@ -137,6 +148,25 @@ function drawPlayer(p, info, isMe) {
     ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0009'; ctx.lineWidth = 3;
     ctx.beginPath(); ctx.moveTo(-9, y - 38); ctx.lineTo(9, y - 38); ctx.lineTo(0, y - 27); ctx.closePath(); ctx.stroke(); ctx.fill();
   }
+  ctx.restore();
+}
+
+/** Speech bubble with a face, above the player or below them when they are near the roof. */
+function drawEmote(p, { n, t }) {
+  const e = EMOTES[n], r = p.info.stats.size, pop = calm.matches ? 1 : Math.min(1, (EMOTE_SECONDS - t) / 0.12), below = p.y < 170;
+  ctx.save();
+  ctx.translate(p.x, below ? p.y + r + 46 : p.y - r - 86 - hatHeight(p.info.face, r) * 0.9);
+  ctx.scale(pop, pop);
+  ctx.globalAlpha = Math.min(1, t * 5);
+  ctx.font = '700 22px Bahnschrift, "Trebuchet MS", sans-serif';
+  const tw = ctx.measureText(e.text).width, w = tw + 66;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.roundRect(-w / 2, -24, w, 48, 24); ctx.fill();
+  const s = below ? -1 : 1;
+  ctx.beginPath(); ctx.moveTo(-9, 22 * s); ctx.lineTo(9, 22 * s); ctx.lineTo(0, 35 * s); ctx.fill();
+  ctx.textAlign = 'left'; ctx.fillStyle = '#10171c'; ctx.fillText(e.text, -w / 2 + 50, 8);
+  ctx.translate(-w / 2 + 26, -1);
+  drawBlob(ctx, 17, p.info.color, { ...e, hat: p.info.face.hat }, 0.15, { gun: false });
   ctx.restore();
 }
 
@@ -434,6 +464,13 @@ export function drawTitles(intro, players, t) {
   drawIntro(ctx, innerWidth, innerHeight, intro, players, t, calm.matches);
 }
 
+/** The Play of the Game titles, `t` seconds in. */
+export function drawPotg(star, label, t) {
+  const dpr = resize();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawPotgTitle(ctx, innerWidth, innerHeight, star, label, t, calm.matches);
+}
+
 /** scene: { map, players: [{...snapshot, info}], bullets, meId, mouse } */
 export function draw(scene, dt) {
   const dpr = resize();
@@ -444,6 +481,9 @@ export function draw(scene, dt) {
   shake *= Math.exp(-dt * 11);
   ctx.translate(view.x + (Math.random() - 0.5) * shake * view.s, view.y + (Math.random() - 0.5) * shake * view.s);
   ctx.scale(view.s, view.s);
+  if (scene.cam && !calm.matches) {   // kill cam
+    ctx.translate(WORLD.w / 2, WORLD.h / 2); ctx.scale(scene.cam.zoom, scene.cam.zoom); ctx.translate(-scene.cam.x, -scene.cam.y);
+  }
 
   // backdrop: big soft shapes, so motion has something to read against
   ctx.fillStyle = `hsl(${hue} 30% 16.5%)`;
@@ -494,6 +534,12 @@ export function draw(scene, dt) {
     drawPlayer(p, p.info, p.i === scene.meId);
   }
 
+  for (const [id, e] of emotes) {
+    if ((e.t -= dt) <= 0) { emotes.delete(id); continue; }
+    const p = scene.players.find((o) => o.i === id);
+    if (p?.al) drawEmote(p, e);
+  }
+
   particles = particles.filter((p) => (p.t -= dt) > 0);
   for (const p of particles) {
     p.vy += 900 * dt; p.x += p.vx * dt; p.y += p.vy * dt;
@@ -518,4 +564,15 @@ export function draw(scene, dt) {
 
   const me = scene.players.find((p) => p.i === scene.meId);
   if (me?.al && scene.playing) drawAim(me, me.info, scene.mouse);
+  if (scene.star) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    drawPotgFrame(ctx, innerWidth, innerHeight, scene.star, scene.label, scene.t, scene, calm.matches);
+  } else if (scene.cam) {   // letterbox
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const bar = innerHeight * 0.09, size = Math.max(14, bar * 0.36);
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, innerWidth, bar); ctx.fillRect(0, innerHeight - bar, innerWidth, bar);
+    ctx.fillStyle = '#ff5a4d'; circle(bar * 0.6, bar / 2, size * 0.32); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.font = `700 ${size}px Bahnschrift, "Trebuchet MS", sans-serif`;
+    ctx.fillText('REPLAY', bar * 0.6 + size * 0.7, bar / 2 + size * 0.35);
+  }
 }

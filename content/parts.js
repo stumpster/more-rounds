@@ -50,7 +50,7 @@ export function layMine(game, player, at, { damage = 30, radius = 95, generation
 }
 
 /** Push a player along for a while, like a rocket strapped to them. `splat` hurts them if they hit something. */
-export function thrust(game, player, victim, { angle, seconds, speed = 760, splat = 0, rope = false }) {
+export function thrust(game, player, victim, { angle, seconds, speed = 760, splat = 0, rope = false, crash = false }) {
   if (!victim.alive) return;
   const t = seconds / (1 + victim.stats.poise);
   const lift = rope ? 0 : 0.25;   // a little upward, or the floor eats the push
@@ -68,6 +68,7 @@ export function thrust(game, player, victim, { angle, seconds, speed = 760, spla
         game.fxAdd({ k: 'slam', x: victim.x, y: victim.y, d: 800 });
         game.fxAdd({ k: 'hurt', x: victim.x, y: victim.y, i: victim.id, d: splat });
         game.damage(victim, splat, player);
+        if (crash) game.blast(victim.x, victim.y, 190, 45, player, { knock: 1.5 });
       }
       before = now;
     } });
@@ -105,11 +106,23 @@ export function layPatch(game, player, bullet, { type, r, t, onTouch }) {
 
 /** A bomb on a fuse, stuck to `victim` or to whatever the bullet landed on. */
 export function stickBomb(game, player, bullet, victim, power = 1) {
+  const damage = game.bulletDamage(bullet) * power, radius = game.blastRadius(bullet, 85) * (power > 1 ? 1.25 : 1);
+  return plantBomb(game, player, { x: bullet.x, y: bullet.y, on: bullet.wall }, victim, { damage, radius, copies: has(player, 'chain-letter') ? 3 : 0 });
+}
+
+/** `copies`: how many more times it is passed on to nearby enemies. */
+function plantBomb(game, player, at, victim, { damage, radius, copies }) {
   const mine = game.zones.filter((z) => z.type === 'sticky' && z.owner === player.id && !z.dead);
   if (mine.length >= 12) mine[0].dead = true;
-  const damage = game.bulletDamage(bullet) * power, radius = game.blastRadius(bullet, 85) * (power > 1 ? 1.25 : 1);
-  const dx = victim ? (bullet.x - victim.x) * 0.8 : 0, dy = victim ? (bullet.y - victim.y) * 0.8 : 0;
-  return game.addZone({ type: 'sticky', owner: player.id, x: bullet.x, y: bullet.y, r: 8, t: 0.9, on: victim ? -1 : bullet.wall,
+  const dx = victim ? (at.x - victim.x) * 0.8 : 0, dy = victim ? (at.y - victim.y) * 0.8 : 0;
+  return game.addZone({ type: 'sticky', owner: player.id, x: at.x, y: at.y, r: 8, t: 0.9, on: victim ? -1 : at.on,
     onTick({ zone }) { if (victim?.alive) { zone.x = victim.x + dx; zone.y = victim.y + dy; } },
-    onEnd({ zone }) { game.blast(zone.x, zone.y, radius, damage, player); } });
+    onEnd({ zone }) {
+      game.blast(zone.x, zone.y, radius, damage, player);
+      if (!copies) return;
+      const near = game.players.filter((o) => o.alive && game.hostile(player, o)).map((o) => ({ o, d: Math.hypot(o.x - zone.x, o.y - zone.y) }));
+      for (const { o } of near.filter((q) => q.d < 420).sort((a, b) => a.d - b.d).slice(0, 2)) {
+        plantBomb(game, player, { x: o.x, y: o.y - o.stats.size }, o, { damage: damage * 0.7, radius, copies: copies - 1 });
+      }
+    } });
 }

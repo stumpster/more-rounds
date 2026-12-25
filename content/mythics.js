@@ -1,10 +1,10 @@
 // Mythics: combos of combos. Never offered. The moment a player owns both
-// combos in `requires`, the mythic is theirs.
+// combos in `requires`, the mythic is theirs. One mythic per player, for good.
 
-import { every, freshShots, nearestEnemy } from './parts.js';
+import { every, freshShots, nearestEnemy, thrust } from './parts.js';
 
 export default function (api) {
-  const mythic = (c) => api.card({ rarity: 'mythic', unique: true, ...c });
+  const mythic = (c) => api.card({ kind: 'mythic', unique: true, ...c });
 
   mythic({ id: 'perpetual-motion', name: 'Perpetual Motion', requires: ['chain-reaction', 'trick-shot'],
     desc: 'Your shots never stop. They bounce off everything, even the edges of the world, faster and harder each time.',
@@ -216,6 +216,65 @@ export default function (api) {
         if (game.allied(player, o) || !o.alive || Math.hypot(o.x - player.x, o.y - player.y) > o.stats.size + player.stats.size + 10) continue;
         game.damage(o, 110 * dt, player, { quiet: true });
         o.vx += Math.sign(o.x - player.x || 1) * 3500 * dt;
+      }
+    } } });
+
+  // ---------- one for every combo that used to lead nowhere ----------
+
+  mythic({ id: 'crash-landing', name: 'Crash Landing', requires: ['escape-velocity', 'splat'],
+    desc: 'You do not shoot people. You launch them at other people.',
+    stats: ['+Rocketed enemies explode when they hit something', '+45 damage to everyone near the crash', '+Rockets fly 40% faster'],
+    apply() {} });   // see booster-shot in impact.js
+
+  mythic({ id: 'hell-freezes-over', name: 'Hell Freezes Over', requires: ['ice-rink', 'inferno'],
+    desc: 'All of the ground is on fire. It is also ice. Try jumping.',
+    stats: ['+Enemies burn and slip on any ground', '+Standing on it for 1.5s freezes them solid'],
+    apply() {},
+    hooks: { onTick({ game, player, dt }) {
+      if (!player.alive) return;
+      for (const o of game.players) {
+        if (!o.alive || game.allied(player, o)) continue;
+        const key = `hell${player.id}`;
+        if (o.on < 0) { o.mem[key] = Math.max(0, (o.mem[key] ?? 0) - dt * 2); continue; }   // jumping cools them off
+        o.iceT = 0.12;
+        game.damage(o, 11 * dt, player, { quiet: true });
+        o.mem[key] = (o.mem[key] ?? 0) + dt;
+        if (o.mem[key] > 1.5) { o.mem[key] = 0; game.freeze(o, 1); }
+        if (every(game, o, `${key}fx`, 0.25)) game.addZone({ type: 'fire', owner: player.id, x: o.x, y: o.y + o.stats.size, r: 26, t: 0.5, on: o.on });
+      }
+    } } });
+
+  mythic({ id: 'moonfall', name: 'Moonfall', requires: ['cannonball', 'pinball-moon'],
+    desc: 'You land. Then the moons do.',
+    stats: ['+Slams throw out 6 giant moons', '+Moons bounce 3 times, exploding each time'],
+    apply() {},
+    hooks: {
+      onSlam({ game, player }) {
+        if (!every(game, player, 'moonfall', 0.5)) return;
+        for (let i = 0; i < 6; i++) {
+          const b = game.spawnBullet(player, -Math.PI * (0.1 + 0.16 * i), { x: player.x, y: player.y - 12, tag: 'moon', speed: 900, size: 24, gravity: 1300, damage: 26, bounces: 3, explosion: 0, homing: 0 });
+          if (b) b.ownerSafe = true;
+        }
+      },
+      onBounce({ game, player, bullet }) { if (player && bullet.tag === 'moon') game.blast(bullet.x, bullet.y, 105, 18, player); },
+    } });
+
+  mythic({ id: 'chain-letter', name: 'Chain Letter', requires: ['special-delivery', 'hunter-mines'],
+    desc: 'Forward this bomb to two people or receive bad luck.',
+    stats: ['+Bombs post copies to the 2 nearest enemies when they explode', '+Copies are passed on twice more'],
+    apply() {} });   // see stickBomb in parts.js
+
+  mythic({ id: 'gravity-check', name: 'Gravity Check', requires: ['escape-velocity', 'cannonball'],
+    desc: 'Shield, and everyone else goes up. Then everyone else comes down.',
+    stats: ['+Shielding lifts all enemies, then slams them down', '+35 damage on landing', '+At most once every 4s'],
+    apply() {},
+    hooks: { onShield({ game, player }) {
+      if (!every(game, player, 'gravity', 4)) return;
+      for (const o of game.players) {
+        if (!o.alive || game.allied(player, o) || o.shieldT > 0) continue;   // a shield keeps them grounded
+        o.floatT = 0.7;
+        o.vy = -620; o.on = -1;
+        game.later(0.7, () => { if (o.alive) thrust(game, player, o, { angle: Math.PI / 2, seconds: 0.8, speed: 1500, splat: 35 }); });
       }
     } } });
 }

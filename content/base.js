@@ -8,7 +8,7 @@ export const BASE_STATS = {
   regen: 0,          // hp per second
   lives: 0,          // extra lives per round
   // gun
-  damage: 28, bulletSpeed: 1000, bulletGravity: 900, bulletSize: 6,
+  damage: 28, bulletSpeed: 1000, bulletGravity: 900, bulletSize: 3.36,
   fireCooldown: 0.3, ammo: 3, reloadTime: 1.5,
   pellets: 1, burst: 1, spread: 0,       // spread in radians
   knockback: 1, bounces: 0,
@@ -24,7 +24,7 @@ export const BASE_STATS = {
   slow: 0,           // 0..0.8
   demolition: 1,     // damage multiplier against walls and chains
   // shield
-  shieldTime: 0.2, shieldCooldown: 4, shieldRadius: 28,   // radius is beyond the body
+  shieldTime: 0.2, shieldCooldown: 4, shieldRadius: 4,    // radius is beyond the body
   shieldBreak: 0,    // seconds of flight after which shots break shields, 0 = never
   autoParry: 0,      // seconds between automatic reflects, 0 = never
   poise: 0,          // resistance to knockback
@@ -34,12 +34,16 @@ export const BASE_STATS = {
 
 export const RULES = {
   roundsToWin: 5,         // default; the host can change this in the lobby
+  playOfTheGame: 1,       // 1 = show the best moment of the match before the results
   picksPerRound: 1,       // upgrades each loser takes; also a lobby setting
-  cardsOffered: 4,
-  pickSeconds: 25,        // per upgrade
+  cardsOffered: 3,
+  pickSeconds: 15,        // per upgrade; players choose one at a time while everyone watches
+  revealSeconds: 1.2,     // how long the chosen card is shown to everyone
+  rerolls: 1,             // times per match a player can swap the cards they are offered
   introSeconds: 2.3,      // per player, before round 1; 0 turns the intro off
   countdownSeconds: 2,
-  roundEndSeconds: 1.8,
+  roundEndSeconds: 1.3,
+  killCamSeconds: 3,      // slow-motion replay of the last kill; 0 turns it off
   suddenDeathAfter: 60,   // seconds; then the pit rises and swallows the level
   friendlyFire: 1,        // 1 = shots can hit you once they have left you, and shots and blasts hurt teammates; also a lobby setting
   maxShieldBounces: 2,    // a shot that has bounced off this many shields is destroyed by the next
@@ -51,6 +55,7 @@ export const RULES = {
   maxPlayers: 6,
 };
 
-export const RARITY_WEIGHT = { common: 10, uncommon: 5, rare: 2, combo: 30, mythic: 0 };
+/** How likely each kind of card is to be offered. All normal cards are equal. */
+export const OFFER_WEIGHT = { normal: 10, combo: 42, mythic: 0 };   // combo is high because few are ever eligible
 /** Once a player owns a combo, cards that lead to its mythics are weighted at least this much. */
-export const MYTHIC_PIECE_WEIGHT = 40;   // combo is high because few are ever eligible
+export const MYTHIC_PIECE_WEIGHT = 53;

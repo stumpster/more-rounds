@@ -4,9 +4,11 @@
 import { TICK, WORLD, BTN, newBody, copyBody, stepPlayer, boxHits, tiltContact } from '../shared/physics.js';
 import { chainLine } from '../shared/slab.js';
 import { TEAMS } from '../shared/teams.js';
+import { POTG_TITLE, potgCuts, runTime } from '../shared/cuts.js';
+import { EMOTES } from '../shared/emotes.js';
 import { solidsAt, hazardAt, carry, pitAt, pitIsFull, cycleOf, fansAt, windAt } from '../shared/world.js';
-import { RARITY_WEIGHT, MYTHIC_PIECE_WEIGHT } from '../content/base.js';
-import { CAST, EYES, INTROS, MOUTHS } from '../content/cast.js';
+import { OFFER_WEIGHT, MYTHIC_PIECE_WEIGHT } from '../content/base.js';
+import { CAST, EYES, HATS, INTROS, MOUTHS } from '../content/cast.js';
 import { botInput } from './bot.js';
 import { newTally, buildReport } from './tally.js';
 
@@ -16,8 +18,10 @@ const STARVE_TICKS = 12;
 const MAX_BULLETS = 400;
 const MAX_ZONES = 90;
 const BULLET_LIFE = 7;
+const CLEAR = 32;           // px a shot must get from its owner's body, or shield, before it can hurt them
+const MAX_BUMP_HOOKS = 6;   // bumper hits per shot that count as bounces for cards
 const POISON_TIME = 3;
-const BARREL = { r: 20, hp: 24, gravity: 1800, blast: 150, hardLanding: 900 };   // lands faster than this: bang
+const BARREL = { r: 20, hp: 24, gravity: 1800, blast: 125, hardLanding: 900 };   // lands faster than this: bang
 const MAX_BARRELS = 24;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -40,6 +44,14 @@ export class Game {
     this.nextId = 1;
     this.teams = 0;          // how many teams; 0 is everyone for themselves
     this.lastTeam = 0;
+    this.lastKill = null;    // { victim, killer, k: tick, x, y }
+    this.kills = [];         // this round's: { k, killer, victim }
+    this.best = null;        // best moment of the match: { id, star, kills: [{ k, victim }], label, score }
+    this.moment = null;      // the latest one
+    this.potg = null;        // the best moment while it is being shown
+    this.replay = null;      // the kill being replayed, and who wants to skip it
+    this.turn = null;        // whose turn it is to pick: { id, offers, chosen, mythic, n }
+    this.pickQueue = [];     // ids still to come
     this.setMap([...registry.maps.values()][0]);
     this.dirty = true;       // state() changed and should be broadcast
   }
@@ -49,6 +61,7 @@ export class Game {
     this.map = map;
     this.turns = map.hazards.map(() => null);   // fans a button has turned round
     this.fans = fansAt(map, 0, this.turns);
+    this.bumpers = [];       // { x, y, r, vx, vy } this tick
     this.roundTick = 0;
     this.pitY = WORLD.h;
     this.broke = map.hanging.map((h) => h.chains.map(() => -1));
@@ -80,7 +93,7 @@ export class Game {
       shieldT: 0, shieldCd: 0, shieldHeld: false, echoes: [], dots: [], hazardT: 0,
       sunT: 0, parryT: 0, thawT: 0, pitT: 0, roofT: 0, blinkFrom: null, mem: {},   // mem: scratch space for cards, wiped each round
       queue: [], ack: 0, starved: 0,
-      offers: null, picksLeft: 0, botThink: {},
+      offers: null, picksLeft: 0, rerolls: this.rules.rerolls, diedAt: 0, emoteAt: -999, botThink: {},
     };
     if (team) p.wins = Math.max(0, ...this.players.filter((o) => o.team === team).map((o) => o.wins));   // joined mid-match
     this.rebuildStats(p);
@@ -89,20 +102,31 @@ export class Game {
     return p;
   }
 
-  /** Random eyes and mouth, avoiding any already in the room while there are spares. */
+  /** Random eyes, mouth and hat, avoiding any already in the room while there are spares. */
   rollFace() {
     const spare = (n, part) => {
       const all = Array.from({ length: n }, (_, i) => i), free = all.filter((i) => !this.players.some((p) => p.face[part] === i));
       return this.pickOne(free.length ? free : all);
     };
-    return { eyes: spare(EYES, 'eyes'), mouth: spare(MOUTHS, 'mouth') };
+    return { eyes: spare(EYES, 'eyes'), mouth: spare(MOUTHS, 'mouth'), hat: spare(HATS, 'hat') };
+  }
+
+  /** A new random face, hat and colour. Lobby only. */
+  restyle(p) {
+    if (this.phase !== 'lobby') return false;
+    p.face = this.rollFace();
+    const free = (p.team ? TEAMS[p.team - 1].shades : COLORS).filter((c) => !this.players.some((o) => o.color === c));
+    if (free.length) p.color = this.pickOne(free);
+    this.dirty = true;
+    return true;
   }
 
   removePlayer(id) {
     this.players = this.players.filter((p) => p.id !== id);
     this.dirty = true;
     // The results stay up for whoever is left.
-    if (!['lobby', 'matchEnd'].includes(this.phase) && this.sides(this.players) < 2) this.toLobby();
+    if (!['lobby', 'potg', 'matchEnd'].includes(this.phase) && this.sides(this.players) < 2) this.toLobby();
+    else if (this.phase === 'pick' && this.turn?.id === id) this.nextPick();
   }
 
   // ---------- teams ----------
@@ -217,8 +241,8 @@ export class Game {
 
   start() {
     if (this.phase !== 'lobby' || this.sides(this.players) < 2) return false;
-    for (const p of this.players) { p.wins = 0; p.cards = []; p.tally = newTally(); this.rebuildStats(p); }
-    this.report = null;
+    for (const p of this.players) { p.wins = 0; p.cards = []; p.rerolls = this.rules.rerolls; p.tally = newTally(); this.rebuildStats(p); }
+    this.report = this.best = this.moment = null;
     this.roundNo = 0;
     this.lastWinner = null;
     this.lastTeam = 0;
@@ -235,18 +259,32 @@ export class Game {
     return true;
   }
 
-  /** The intro ends early once every human has asked to skip it. */
-  skipIntro(p) {
-    if (this.phase !== 'intro' || this.intro.skips.includes(p.id)) return;
-    this.intro.skips.push(p.id);
+  /** The intro and the replays end early once every human has asked to skip them. */
+  skip(p) {
+    const show = this.phase === 'intro' ? this.intro : this.phase === 'killcam' ? this.replay : this.phase === 'potg' ? this.potg : null;
+    if (!show || show.skips.includes(p.id)) return;
+    show.skips.push(p.id);
     this.dirty = true;
-    if (this.players.every((o) => o.bot || this.intro.skips.includes(o.id))) this.setPhase('countdown', this.rules.countdownSeconds);
+    if (!this.players.every((o) => o.bot || show.skips.includes(o.id))) return;
+    if (this.phase === 'intro') this.setPhase('countdown', this.rules.countdownSeconds);
+    else if (this.phase === 'potg') this.endMatch();
+    else this.afterRound();
+  }
+
+  /** Pull a face that everyone can see. */
+  emote(p, n) {
+    if (!EMOTES[n] || !Number.isInteger(n) || ['lobby', 'intro'].includes(this.phase) || this.tickNo - p.emoteAt < 60) return false;
+    p.emoteAt = this.tickNo;
+    this.fxAdd({ k: 'emote', i: p.id, n });
+    return true;
   }
 
   toLobby() {
     this.bullets = [];
     this.zones = [];
     this.mythics = [];
+    this.turn = this.replay = this.lastKill = this.potg = null;
+    this.pickQueue = [];
     for (const p of this.players) { p.alive = p.active = false; p.offers = null; p.cards = []; p.wins = 0; this.rebuildStats(p); }
     this.lastWinner = null;
     this.lastTeam = 0;
@@ -262,6 +300,8 @@ export class Game {
     this.zones = [];
     this.lastWinner = null;
     this.lastTeam = 0;
+    this.turn = this.replay = this.lastKill = this.moment = null;
+    this.kills = [];
     const order = this.shuffle([...this.players]);
     const spots = order.map((_, i) => this.map.spawns[i % this.map.spawns.length]);
     if (this.teams) {   // teammates start side by side
@@ -288,7 +328,51 @@ export class Game {
     this.lastWinner = winner?.id ?? null;
     this.lastTeam = winner?.team ?? 0;
     for (const p of this.players) if (this.won(p)) p.wins++;   // the whole team, fallen or not
+    if (this.matchWon() && this.moment && this.won(this.player(this.moment.star) ?? {})) { this.moment.score += 6; this.consider(this.moment); }
     this.setPhase('roundEnd', this.rules.roundEndSeconds);
+  }
+
+  /** The round is over and has been shown: on to the results or the upgrades. */
+  afterRound() {
+    this.replay = null;
+    if (!this.matchWon()) this.startPicks();
+    else if (this.best && this.rules.playOfTheGame) {
+      this.potg = { ...this.best, seconds: POTG_TITLE + runTime(potgCuts(this.best.kills)), skips: [] };
+      this.setPhase('potg', this.potg.seconds);
+    } else this.endMatch();
+  }
+
+  matchWon() { return this.players.some((p) => this.won(p) && p.wins >= this.rules.roundsToWin); }
+
+  /** Score a kill as a candidate for the Play of the Game. `b` is the bullet, if it was one. */
+  rateKill(victim, killer, b) {
+    const k = this.tickNo, one = [{ k, victim: victim.id }];
+    if (!killer || !this.hostile(killer, victim)) {
+      const [score, label] = !killer ? [2, 'Beaten by the level'] : killer === victim ? [6, 'Own goal'] : [7, 'Friendly fire'];
+      this.consider({ star: (killer ?? victim).id, kills: one, label, score });
+      return;
+    }
+    this.kills.push({ k, killer: killer.id, victim: victim.id });
+    const chain = this.kills.filter((q) => q.killer === killer.id && k - q.k <= 240).map((q) => ({ k: q.k, victim: q.victim }));
+    const extras = [
+      [14, 'From beyond the grave', !killer.alive],
+      [12, 'Returned to sender', b?.shieldBounces > 0],
+      [9, 'Off the bumper', b?.bumps > 0],
+      [8, 'Trick shot', b?.ricochets > 0],
+      [7, 'One hit from death', killer.alive && killer.hp < killer.stats.maxHp * 0.2],
+      [7, 'From downtown', b?.travelled > 850],
+      [5, 'Dogfight', killer.on < 0 && victim.on < 0],
+    ].filter((e) => e[2]);
+    const names = ['', '', 'Double kill', 'Triple kill', 'Quadruple kill', 'Total wipeout'];
+    this.consider({ star: killer.id, kills: chain, label: names[chain.length] || extras[0]?.[1] || 'Clean kill',
+      score: 10 + 18 * (chain.length - 1) + extras.reduce((n, e) => n + e[0], 0) });
+  }
+
+  /** Later moments win ties: they mattered more. */
+  consider(m) {
+    m.id ??= this.nextId++;
+    this.moment = m;
+    if (!this.best || m.score >= this.best.score) this.best = m;
   }
 
   endMatch() {
@@ -298,18 +382,46 @@ export class Game {
 
   startPicks() {
     this.mythics = [];
-    for (const p of this.players) {
-      p.picksLeft = this.won(p) ? 0 : this.rules.picksPerRound;
-      p.offers = p.picksLeft ? this.rollOffers(p) : null;
-      p.botThink.pickT = 0.8 + this.random() * 1.5;
-    }
-    this.setPhase('pick', this.rules.pickSeconds * this.rules.picksPerRound);
+    this.turn = null;
+    for (const p of this.players) { p.offers = null; p.picksLeft = this.won(p) ? 0 : this.rules.picksPerRound; }
+    // Whoever is furthest behind goes first, then whoever fell first.
+    this.pickQueue = this.players.filter((p) => p.picksLeft).sort((a, b) => a.wins - b.wins || a.diedAt - b.diedAt).map((p) => p.id);
+    this.nextPick();
   }
 
-  rollOffers(p) {
-    const pool = [...this.reg.cards.values()].filter((c) => RARITY_WEIGHT[c.rarity] > 0 && !(c.unique && p.cards.includes(c.id)) && this.meetsRequirements(p, c));
+  /** Next card for the same player, or the next player, or the next round. */
+  nextPick() {
+    let p = this.turn && this.player(this.turn.id);
+    if (!p?.picksLeft) {
+      do p = this.player(this.pickQueue.shift()); while (!p && this.pickQueue.length);
+      if (!p) { this.startRound(); return; }
+    }
+    this.offer(p, this.rollOffers(p), this.rules.picksPerRound - p.picksLeft + 1);
+    this.setPhase('pick', this.rules.pickSeconds);
+  }
+
+  offer(p, offers, n) {
+    p.offers = offers;
+    p.botThink.pickT = 1.3 + this.random() * 1.2;
+    this.turn = { id: p.id, offers, chosen: null, mythic: null, n };
+    this.dirty = true;
+  }
+
+  /** Swap the cards on offer for new ones. The clock keeps running. */
+  reroll(p) {
+    if (this.phase !== 'pick' || !p.offers || this.turn?.id !== p.id || !(p.rerolls > 0)) return false;
+    p.rerolls--;
+    this.offer(p, this.rollOffers(p, p.offers), this.turn.n);
+    return true;
+  }
+
+  /** `not` lists cards to leave out, as long as enough others remain. */
+  rollOffers(p, not = []) {
+    let pool = [...this.reg.cards.values()].filter((c) => OFFER_WEIGHT[c.kind] > 0 && !(c.unique && p.cards.includes(c.id)) && this.meetsRequirements(p, c));
+    const others = pool.filter((c) => !not.includes(c.id));
+    if (others.length >= this.rules.cardsOffered) pool = others;
     const wanted = this.mythicPieces(p);
-    const weight = (c) => wanted.has(c.id) ? Math.max(MYTHIC_PIECE_WEIGHT, RARITY_WEIGHT[c.rarity]) : RARITY_WEIGHT[c.rarity];
+    const weight = (c) => wanted.has(c.id) ? Math.max(MYTHIC_PIECE_WEIGHT, OFFER_WEIGHT[c.kind]) : OFFER_WEIGHT[c.kind];
     const out = [];
     while (out.length < this.rules.cardsOffered && pool.length) {
       let roll = this.random() * pool.reduce((n, c) => n + weight(c), 0);
@@ -329,8 +441,9 @@ export class Game {
   /** Everything still missing for mythics this player is already part way to. */
   mythicPieces(p) {
     const out = new Set(), owns = (id) => p.cards.includes(id);
+    if (this.mythicOf(p)) return out;
     for (const m of this.reg.cards.values()) {
-      if (m.rarity !== 'mythic' || owns(m.id) || !m.requires.some(owns)) continue;
+      if (m.kind !== 'mythic' || owns(m.id) || !m.requires.some(owns)) continue;
       for (const id of m.requires) {
         if (owns(id)) continue;
         out.add(id);
@@ -340,24 +453,29 @@ export class Game {
     return out;
   }
 
-  /** Hand over any mythic whose combos are now complete. */
+  mythicOf(p) { return p.cards.find((id) => this.reg.cards.get(id)?.kind === 'mythic'); }
+
+  /** Hand over a mythic whose combos are now complete. One each: the first is kept for the match. */
   awardMythics(p) {
-    for (const m of this.reg.cards.values()) {
-      if (m.rarity !== 'mythic' || p.cards.includes(m.id) || !this.meetsRequirements(p, m)) continue;
-      p.cards.push(m.id);
-      this.mythics.push({ player: p.id, card: m.id });
-    }
+    if (this.mythicOf(p)) return;
+    const ready = [...this.reg.cards.values()].filter((m) => m.kind === 'mythic' && this.meetsRequirements(p, m));
+    if (!ready.length) return;
+    const m = this.pickOne(ready);   // one card can complete two at once
+    p.cards.push(m.id);
+    this.mythics.push({ player: p.id, card: m.id });
   }
 
   pick(p, index) {
     if (this.phase !== 'pick' || !p.offers || !Number.isInteger(index) || !p.offers[index]) return false;
     p.cards.push(p.offers[index]);
     p.offers = null;
+    const had = this.mythics.length;
     this.awardMythics(p);
     this.rebuildStats(p);
-    if (--p.picksLeft > 0) {
-      p.offers = this.rollOffers(p);
-      p.botThink.pickT = 0.5 + this.random() * 0.7;
+    p.picksLeft--;
+    if (this.turn) {   // show everyone what was taken, then move on
+      Object.assign(this.turn, { chosen: index, mythic: this.mythics.slice(had).at(-1)?.card ?? null });
+      this.phaseT = this.rules.revealSeconds;
     }
     this.dirty = true;
     return true;
@@ -460,17 +578,19 @@ export class Game {
       }
       case 'roundEnd':
         if (!expired) break;
-        if (this.players.some((p) => this.won(p) && p.wins >= this.rules.roundsToWin)) this.endMatch();
-        else this.startPicks();
+        // No kill cam if the same kill is about to be the Play of the Game.
+        if (this.lastKill && this.rules.killCamSeconds > 0 && !(this.rules.playOfTheGame && this.matchWon() && this.best === this.moment)) {
+          this.replay = { ...this.lastKill, seconds: this.rules.killCamSeconds, skips: [] };
+          this.setPhase('killcam', this.rules.killCamSeconds);
+        } else this.afterRound();
         break;
+      case 'killcam': if (expired) this.afterRound(); break;
+      case 'potg': if (expired) this.endMatch(); break;
       case 'pick': {
-        for (const p of this.players) {
-          if (!p.offers) continue;
-          const auto = () => this.pick(p, Math.floor(this.random() * p.offers.length));
-          if (expired) while (p.offers && auto());
-          else if (p.bot && (p.botThink.pickT -= dt) <= 0) auto();
-        }
-        if (this.players.every((p) => !p.offers)) this.startRound();
+        const p = this.turn && this.player(this.turn.id);
+        if (p?.offers) {
+          if (expired || (p.bot && (p.botThink.pickT -= dt) <= 0)) this.pick(p, Math.floor(this.random() * p.offers.length));
+        } else if (expired) this.nextPick();
         break;
       }
       // 'matchEnd' lasts until the host goes back to the lobby.
@@ -573,6 +693,10 @@ export class Game {
 
   moveWorld() {
     this.roundTick++;
+    this.bumpers = this.map.hazards.filter((h) => h.type === 'bumper').map((h) => {
+      const at = hazardAt(h, this.roundTick), was = hazardAt(h, this.roundTick - 1);
+      return { x: at.x, y: at.y, r: h.r, vx: (at.x - was.x) / TICK, vy: (at.y - was.y) / TICK };
+    });
     if (this.fans.length) this.fans = fansAt(this.map, this.roundTick, this.turns);
     this.pitY = pitAt(this.roundTick, this.rules.suddenDeathAfter);
     this.solids = solidsAt(this.map, this.roundTick, this.broke, this.smashed, this.pressed);
@@ -964,6 +1088,8 @@ export class Game {
         if (b.y < tr ? b.vy < 0 : b.y > this.pitY - tr && b.vy > 0) { b.vy *= -1; this.bounce(b); }
         if (b.dead) return;
       }
+      if (!ghost) this.hitBumpers(b, tr);
+      if (b.dead) return;
       this.hitPlayers(b);
       if (!b.dead) this.hitBarrels(b);
       if (!b.dead && this.hurtChains(this.bulletDamage(b) * b.demolition, b.x, b.y, b.r + 5)) {
@@ -1005,6 +1131,24 @@ export class Game {
     this.bounce(b);
   }
 
+  /** Shots bounce off bumpers for free: it does not use up their own bounces. */
+  hitBumpers(b, r) {
+    for (const o of this.bumpers) {
+      const dx = b.x - o.x, dy = b.y - o.y, d = Math.hypot(dx, dy), depth = o.r + r - d;
+      if (depth <= 0) continue;
+      const nx = d ? dx / d : 0, ny = d ? dy / d : -1;
+      const into = (b.vx - o.vx) * nx + (b.vy - o.vy) * ny;
+      if (into >= 0) continue;   // already leaving
+      b.x += nx * depth; b.y += ny * depth;
+      b.vx -= 2 * into * nx; b.vy -= 2 * into * ny;
+      this.fxAdd({ k: 'ping', x: o.x + nx * o.r, y: o.y + ny * o.r });
+      b.wall = -1;               // no floor here to leave ice or mines on
+      b.bumps = (b.bumps ?? 0) + 1;
+      if (b.bumps <= MAX_BUMP_HOOKS) this.run(b.hooks, 'onBounce', { bullet: b, player: this.player(b.owner) });
+      return;
+    }
+  }
+
   hitBarrels(b) {
     for (const o of this.barrels) {
       const dx = o.x - b.x, dy = o.y - b.y;
@@ -1019,6 +1163,7 @@ export class Game {
 
   bounce(b) {
     if (b.bounces-- > 0) {
+      b.ricochets = (b.ricochets ?? 0) + 1;
       this.fxAdd({ k: 'tick', x: b.x, y: b.y, c: b.color });
       this.run(b.hooks, 'onBounce', { bullet: b, player: this.player(b.owner) });
     } else {
@@ -1063,8 +1208,8 @@ export class Game {
       if (!p.alive) continue;
       const dist = Math.hypot(p.x - b.x, p.y - b.y);
       if (p.id === b.owner) {
-        // Harmless to its owner until it has cleared them, shield included.
-        if (!b.armed) { b.armed = dist > p.stats.size + p.stats.shieldRadius + b.r + 4; continue; }
+        // Harmless to its owner until it has cleared them.
+        if (!b.armed) { b.armed = dist > p.stats.size + Math.max(CLEAR, p.stats.shieldRadius + 4) + b.r; continue; }
         if (b.ownerSafe || !this.rules.friendlyFire) continue;
       } else if (this.spares(this.player(b.owner), p)) continue;   // flies past teammates
       const breaks = b.breakAt > 0 && b.age >= b.breakAt;
@@ -1093,7 +1238,7 @@ export class Game {
         if (b.poison) p.dots.push({ dps: dmg * b.poison / POISON_TIME, t: POISON_TIME, by: b.owner, leech: b.poisonLeech });
         this.fxAdd({ k: 'hit', x: b.x, y: b.y, i: p.id, a: Math.atan2(b.vy, b.vx), d: Math.round(dmg) });
         this.killBullet(b, p);
-        this.damage(p, dmg, attacker, { lifesteal: b.lifesteal, pierceShield: blocked });
+        this.damage(p, dmg, attacker, { lifesteal: b.lifesteal, pierceShield: blocked, bullet: b });
         this.run(b.hooks, 'onHit', { player: attacker, victim: p, bullet: b, damage: dmg, wasSlowed });
         return;
       }
@@ -1146,7 +1291,7 @@ export class Game {
 
   // ---------- effects usable from card hooks ----------
 
-  damage(p, amount, attacker = null, { pierceShield = false, quiet = false, lifesteal = 0, everyone = false } = {}) {
+  damage(p, amount, attacker = null, { pierceShield = false, quiet = false, lifesteal = 0, everyone = false, bullet = null } = {}) {
     if (!p.alive || this.phase !== 'fight' || !(amount > 0) || (!everyone && this.spares(attacker, p))) return 0;
     if (p.sunT > 0 || (p.shieldT > 0 && !pierceShield)) { this.shieldWorked(p); return 0; }
     const dealt = Math.min(p.hp, amount);
@@ -1168,6 +1313,10 @@ export class Game {
     p.hp = 0;
     p.alive = false;
     p.tally.deaths++;
+    p.diedAt = this.roundTick;
+    this.lastKill = { victim: p.id, killer: attacker?.id ?? null, k: this.tickNo, x: Math.round(p.x), y: Math.round(p.y) };
+    this.rateKill(p, attacker, bullet);
+    if (attacker?.bot && this.hostile(attacker, p) && this.random() < 0.3) this.emote(attacker, this.pickOne([0, 3, 4]));
     if (attacker === p) p.tally.suicides++;
     p.tally.quickest = Math.min(p.tally.quickest, this.roundTick * TICK);
     if (this.players.every((o) => o === p || !o.active || o.alive)) p.tally.firstOut++;
@@ -1271,10 +1420,13 @@ export class Game {
       teams: this.teams, friendlyFire: !!this.rules.friendlyFire,
       toWin: this.rules.roundsToWin, picks: this.rules.picksPerRound, pitAfter: this.rules.suddenDeathAfter,
       map: this.map, mythics: this.mythics, intro: this.phase === 'intro' ? this.intro : null,
+      replay: this.phase === 'killcam' ? this.replay : null,
+      potg: this.phase === 'potg' ? this.potg : null,
+      turn: this.phase === 'pick' && this.turn ? { ...this.turn, next: this.pickQueue } : null,
       report: this.phase === 'matchEnd' ? this.report : null,
       players: this.players.map((p) => ({
         id: p.id, name: p.name, bot: p.bot, team: p.team, color: p.color, face: p.face, wins: p.wins, cards: p.cards,
-        picking: !!p.offers, picksLeft: p.offers ? p.picksLeft : 0, active: p.active, stats: p.stats,
+        picking: !!p.offers, rerolls: p.rerolls, active: p.active, stats: p.stats,
       })),
     };
   }

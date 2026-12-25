@@ -1,9 +1,13 @@
 import { TICK, BTN, newBody, copyBody, stepPlayer } from '/shared/physics.js';
 import { solidsAt, carry, pitAt, fansAt } from '/shared/world.js';
 import { TEAMS } from '/shared/teams.js';
+import { EMOTES, EMOTE_SECONDS } from '/shared/emotes.js';
 import { drawBlob } from './faces.js';
+import { POTG_TITLE } from '/shared/cuts.js';
+import { HITS } from './potg.js';
+import { playOfTheGame, record, replayScene, wipe } from './replay.js';
 import { introAt, warmUp } from './intro.js';
-import { draw, drawTitles, effect, clearEffects, screenToWorld } from './render.js';
+import { draw, drawPotg, drawTitles, effect, clearEffects, screenToWorld } from './render.js';
 import { play, unlock, toggleMute, muted } from './audio.js';
 import { markFor } from './marks.js';
 import { setLevel, setPlaying, setTrack, tension, toggleMusic } from './music.js';
@@ -69,14 +73,16 @@ function receive(m) {
     show('menu', false);
     document.activeElement?.blur();
   } else if (m.t === 'state') {
-    const newRound = state?.round !== m.round;
+    // A rematch can be round 1 again, so the round number alone is not enough.
+    const newRound = state?.round !== m.round || state.map.id !== m.map.id || (state.phase === 'lobby' && m.phase !== 'lobby');
     // Keep the same map object all round: worked-out platform motion is stored against it.
     if (!newRound && state.map.id === m.map.id) m.map = state.map;
     if (m.offers && m.offers.join() !== offers?.join()) offersAt = performance.now();
     state = m; offers = m.offers;
-    if (newRound) { clearEffects(); snaps = []; worldT = 0; }
+    if (newRound) { clearEffects(); wipe(); pickKey = ''; snaps = []; worldT = 0; }
     refreshUI();
-  } else if (m.t === 'snap') onSnap(m);
+  } else if (m.t === 'clip') clip = m;
+  else if (m.t === 'snap') onSnap(m);
 }
 
 function onSnap(s) {
@@ -85,7 +91,11 @@ function onSnap(s) {
   clock = clock === null || Math.abs(sample - clock) > 1 ? sample : Math.min(clock + 0.0004, sample);
   snaps.push({ ...s, t });
   while (snaps.length > 40) snaps.shift();
-  for (const e of s.fx) { effect(e, info(e.i)); play(e); }
+  record(snaps.at(-1));
+  for (const e of s.fx) {
+    effect(e, info(e.i)); play(e);
+    if (e.k === 'emote') showEmote(e, s);
+  }
 
   const mine = s.p.find((p) => p.i === myId);
   const wasPredicting = predicting;
@@ -110,12 +120,61 @@ function onSnap(s) {
     const start = performance.now() / 1000 - (state.intro.seconds * state.intro.cards.length - s.T);
     if (introStart === null || Math.abs(start - introStart) > 0.25) introStart = start;
   } else introStart = null;
+  if (s.ph === 'killcam' && state.replay) {
+    const start = performance.now() / 1000 - (state.replay.seconds - s.T);
+    if (camStart === null || Math.abs(start - camStart) > 0.25) camStart = start;
+  } else if (camStart !== null) { camStart = null; clearEffects(); }
+  if (s.ph === 'potg' && state.potg) {
+    const start = performance.now() / 1000 - (state.potg.seconds - s.T);
+    if (potgStart === null) { reel = playOfTheGame(state.potg, clip); potgHit = 0; clearEffects(); }
+    if (potgStart === null || Math.abs(start - potgStart) > 0.25) potgStart = start;
+  } else if (potgStart !== null) { potgStart = reel = clip = null; clearEffects(); }
   setLevel(tension(s, (id) => info(id)?.stats.maxHp));
   updateBanner(s);
 }
 
 const solidsNow = (t) => { const s = snaps.at(-1); return solidsAt(state.map, t, s?.br, s?.wb, s?.bt); };
 const fansNow = (t) => fansAt(state.map, t, snaps.at(-1)?.tu);
+let clip = null, reel = null, potgStart = null, potgHit = 0;
+/** Play of the Game: titles, then the clip in slow motion. */
+function runPotg(dt) {
+  const { star: id, label } = state.potg, t = performance.now() / 1000 - potgStart;
+  const star = clip?.look.players.find((p) => p.id === id) ?? info(id);
+  if (!star) return false;
+  for (; potgHit < HITS.length && t >= HITS[potgHit][0]; potgHit++) if (t < HITS[potgHit][0] + 0.2) play({ k: HITS[potgHit][1], d: 900 });
+  if (t < POTG_TITLE || !reel) { drawPotg(star, label, Math.min(t, reel ? t : 2.5)); return true; }
+  const r = reel(t - POTG_TITLE, (e) => { effect(e, clip.look.players.find((p) => p.id === e.i)); play(e); });
+  draw({ ...r.scene, star, label, t: t - POTG_TITLE, count: r.count, since: r.since }, dt * r.speed);
+  return true;
+}
+
+let camStart = null;
+/** Slow-motion replay of the last kill. False if this browser has no recording of it. */
+function runReplay(dt) {
+  const r = replayScene(state.replay, state, performance.now() / 1000 - camStart, clearEffects, (e) => { effect(e, info(e.i)); play(e); });
+  if (!r) return false;
+  draw({ ...r.scene, meId: myId }, dt * r.speed);
+  return true;
+}
+
+/** Players on screen show emotes themselves; anyone else gets a bubble under their name. */
+function showEmote({ i, n }, s) {
+  if (inGame() && s.p.find((p) => p.i === i)?.al) return;
+  const p = info(i), at = [...document.querySelectorAll(`#hud [data-id="${i}"], #roasts [data-id="${i}"]`)].find((e) => e.offsetParent || e.getClientRects().length);
+  if (!p || !at) return;
+  document.querySelector(`.emote[data-id="${i}"]`)?.remove();
+  const box = el('div', 'emote'), face = el('canvas'), c = face.getContext('2d'), r = at.getBoundingClientRect();
+  face.width = face.height = 72;
+  c.translate(36, 43);
+  drawBlob(c, 22, p.color, { ...EMOTES[n], hat: p.face.hat }, 0.15, { gun: false });
+  box.dataset.id = i;
+  box.style.left = `${Math.min(innerWidth - 70, Math.max(70, r.left + r.width / 2))}px`;
+  box.style.top = `${r.top + 22}px`;
+  box.append(face, EMOTES[n].text);
+  document.body.append(box);
+  setTimeout(() => box.remove(), EMOTE_SECONDS * 1000);
+}
+
 let introStart = null, introCue = '';
 /** Draw the titles and fire a sound on each cut and each freeze. */
 function runIntro() {
@@ -139,8 +198,12 @@ addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   if (e.code === 'KeyM' && !e.repeat) toggleMute();
   if (e.code === 'KeyN' && !e.repeat) toggleMusic(muted);
-  if (offers && /^Digit[1-9]$/.test(e.code)) choose(Number(e.code.slice(5)) - 1);
-  if (state?.phase === 'intro' && e.code === 'Space') { e.preventDefault(); if (!e.repeat) send({ t: 'skip' }); return; }
+  if (/^Digit[1-9]$/.test(e.code) && !e.repeat) {
+    const n = Number(e.code.slice(5)) - 1;
+    if (offers) choose(n); else if (EMOTES[n]) send({ t: 'emote', n });
+  }
+  if (e.code === 'KeyR' && offers && !e.repeat) reroll();
+  if (['intro', 'killcam', 'potg'].includes(state?.phase) && e.code === 'Space') { e.preventDefault(); if (!e.repeat) send({ t: 'skip' }); return; }
   if (KEYMAP[e.code] && inGame()) { e.preventDefault(); keys.add(e.code); if (!e.repeat) latched |= KEYMAP[e.code]; }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -240,7 +303,8 @@ function frame(now) {
   const decay = Math.exp(-dt * 14);
   err.x *= decay; err.y *= decay;
   if (state?.phase === 'intro' && introStart !== null) runIntro();
-  else draw(buildScene(acc / TICK), dt);
+  else if (state?.phase === 'potg' && potgStart !== null && runPotg(dt)) { /* drawn */ }
+  else if (!(state?.phase === 'killcam' && camStart !== null && runReplay(dt))) draw(buildScene(acc / TICK), dt);
   if (state?.phase === 'pick') updatePickTimer();
   requestAnimationFrame(frame);
 }
@@ -260,6 +324,7 @@ function showSetting(id, value, max, editable) {
   box.value = value;
   box.disabled = !editable;
 }
+$('restyle').onclick = () => send({ t: 'restyle' });
 $('copy').onclick = async () => {
   let done = false;
   try { await navigator.clipboard.writeText(location.href); done = true; } catch {
@@ -267,7 +332,7 @@ $('copy').onclick = async () => {
     const t = document.body.appendChild(el('textarea')); t.value = location.href; t.select();
     done = document.execCommand('copy'); t.remove();
   }
-  $('copy').textContent = done ? 'Copied' : 'Copy the address bar instead';
+  $('copy').textContent = done ? 'Copied' : 'Copy the address bar';
   setTimeout(() => { $('copy').textContent = 'Copy invite link'; }, 1600);
 };
 
@@ -285,6 +350,9 @@ function winningSide() {
   return team ? { name: `${team.name} team`, color: team.color } : info(state?.winner);
 }
 const sideCount = (players) => new Set(players.map((p) => p.team ? `t${p.team}` : p.id)).size;
+
+const reroll = () => { if (offers && info(myId).rerolls > 0) send({ t: 'reroll' }); };
+$('reroll').onclick = reroll;
 
 // key, label, format, and which end of the scale is the shameful one
 const SHAME = [
@@ -307,9 +375,10 @@ function showResults(isHost) {
     if (!p) return [];   // left already
     const box = el('div', 'roast'), face = el('canvas'), c = face.getContext('2d'), who = el('div'), name = el('span', 'name', `${p.name} `), dl = el('dl');
     box.style.setProperty('--c', p.color);
+    box.dataset.id = p.id;
     face.width = face.height = 128;
-    c.translate(64, 60);
-    drawBlob(c, 52, p.color, p.face, 0.15, { gun: false });
+    c.translate(64, 78);
+    drawBlob(c, 40, p.color, p.face, 0.15, { gun: false });
     name.append(el('small', '', `${r.wins} ${r.wins === 1 ? 'win' : 'wins'}`));
     who.append(name, el('b', '', r.title));
     for (const [key, label, format, end] of SHAME) {
@@ -324,19 +393,19 @@ function showResults(isHost) {
   $('resultNote').textContent = isHost ? '' : `Waiting for ${info(state.host)?.name ?? 'the host'} to return to the lobby.`;
 }
 
-const mythicOf = (id) => catalog[state.mythics.find((m) => m.player === id)?.card];
-
 function refreshUI() {
   const { phase, players, host } = state;
   const isHost = host === myId;
   show('lobby', phase === 'lobby');
-  show('hud', !['lobby', 'intro', 'matchEnd'].includes(phase));
+  show('hud', !['lobby', 'intro', 'killcam', 'potg', 'matchEnd'].includes(phase));
+  document.body.classList.toggle('picking', phase === 'pick');
   show('results', phase === 'matchEnd');
   if (phase === 'matchEnd') showResults(isHost);
-  show('skip', phase === 'intro');
-  if (state.intro) {
-    const humans = players.filter((p) => !p.bot).length, votes = state.intro.skips.length;
-    $('skip').textContent = !state.intro.skips.includes(myId) ? 'Press Space to skip' : `Waiting for others to skip (${votes} of ${humans})`;
+  const watching = state.intro ?? state.replay ?? state.potg;
+  show('skip', !!watching);
+  if (watching) {
+    const humans = players.filter((p) => !p.bot).length, votes = watching.skips.length;
+    $('skip').textContent = !watching.skips.includes(myId) ? 'Press Space to skip' : `Waiting for others to skip (${votes} of ${humans})`;
   }
   setTrack(state.round);
   show('picks', phase === 'pick');
@@ -348,8 +417,8 @@ function refreshUI() {
     $('roster').replaceChildren(...players.map((p) => {
       const li = el('li'), dot = el('canvas', 'portrait'), c = dot.getContext('2d');
       dot.width = dot.height = 76;
-      c.translate(38, 36);
-      drawBlob(c, 31, p.color, p.face, 0.15, { gun: false });
+      c.translate(38, 47);
+      drawBlob(c, 23, p.color, p.face, 0.15, { gun: false });
       const tags = [p.id === myId && 'you', p.id === host && 'host'].filter(Boolean).join(', ');
       li.append(dot, el('span', '', p.name), el('small', '', tags));
       if (p.team) {
@@ -390,43 +459,66 @@ function refreshUI() {
     for (const id of p.cards) counts.set(id, (counts.get(id) ?? 0) + 1);
     const owned = el('div', 'owned');
     [...counts].forEach(([id, n], i) => owned.append(i ? ', ' : '',
-      el('span', catalog[id]?.rarity === 'mythic' ? 'mythic-name' : '', (catalog[id]?.name ?? id) + (n > 1 ? ` x${n}` : ''))));
+      el('span', catalog[id]?.kind === 'mythic' ? 'mythic-name' : '', (catalog[id]?.name ?? id) + (n > 1 ? ` x${n}` : ''))));
     box.append(name, owned);
     return box;
   }));
 
-  if (phase === 'pick') {
-    const me = info(myId);
-    const waiting = players.filter((p) => p.picking).map((p) => p.name);
-    $('pickTitle').textContent = me.picking ? (state.picks > 1 ? `You lost the round. Take upgrade ${state.picks - me.picksLeft + 1} of ${state.picks}.` : 'You lost the round. Take an upgrade.')
-      : state.winner === myId ? 'You won the round'
-        : state.winTeam && me.team === state.winTeam ? 'Your team won the round'
-        : mythicOf(myId) ? `Mythic unlocked: ${mythicOf(myId).name}` : 'Upgrade taken';
-    $('pickNote').dataset.text = me.picking ? '' : `Waiting for ${waiting.join(', ')}`;
-    $('cards').replaceChildren(...(offers ?? []).map((id, i) => {
-      const c = catalog[id], b = el('button', `card ${c.rarity}`), top = el('span', 'rarity', c.rarity[0].toUpperCase() + c.rarity.slice(1)), ul = el('ul');
-      top.append(el('span', '', `Press ${i + 1}`));
-      for (const s of c.stats) ul.append(el('li', s[0] === '-' ? 'down' : 'up', s));
-      b.append(top, el('b', '', c.name), el('span', 'desc', c.desc));
-      if (c.requires.length) b.append(el('span', 'needs', c.requires.map((r) => catalog[r]?.name ?? r).join(' + ')));
-      const mark = markFor(id, me.cards, catalog);
-      if (mark) {
-        const names = mark.partners.map((r) => catalog[r]?.name ?? r).join(', ');
-        const text = !mark.ready ? (mark.mythic ? 'Mythic piece' : 'Combo piece')
-          : mark.mythic ? `Unlocks a mythic with ${names}` : `Combos with ${names}`;
-        b.append(el('span', `builds${mark.mythic ? ' mythic-name' : ''}${mark.ready ? ' ready' : ''}`, text));
-        if (mark.ready) b.classList.add(mark.mythic ? 'mythic-ready' : 'combo-ready');
-      }
-      b.append(ul);
-      b.onclick = () => choose(i);
-      return b;
-    }));
+  if (phase === 'pick' && state.turn) showPicks();
+}
+
+let pickKey = '';
+/** Everyone sees the same cards; only the player whose turn it is can take one. */
+function showPicks() {
+  const { turn } = state, p = info(turn.id), mine = turn.id === myId, done = turn.chosen !== null;
+  if (!p) return;
+  const of = state.picks > 1 ? ` ${turn.n} of ${state.picks}` : '';
+  $('pickTitle').textContent = done ? `${mine ? 'You' : p.name} took ${catalog[turn.offers[turn.chosen]].name}`
+    : mine ? `Your turn. Take ${of ? `upgrade${of}` : 'an upgrade'}.` : `${p.name} is choosing ${of ? `upgrade${of}` : 'an upgrade'}`;
+  $('pickTitle').style.color = p.color;
+  const c = $('pickFace').getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, 192, 192);
+  c.translate(96, 122);
+  drawBlob(c, 60, p.color, p.face, Math.PI / 2, { gun: false });   // looking down at the cards
+  const next = turn.next.map((id) => (id === myId ? 'you' : info(id)?.name)).filter(Boolean);
+  $('pickNote').dataset.text = turn.mythic ? `Mythic unlocked: ${catalog[turn.mythic].name}. ${catalog[turn.mythic].desc}` : next.length ? `Up next: ${next.join(', ')}` : '';
+  $('picks').style.paddingTop = `${$('hud').offsetHeight + 26}px`;
+  show('reroll', mine && !done);
+  $('reroll').disabled = !p.rerolls;
+  $('reroll').textContent = p.rerolls ? `Press R to reroll (${p.rerolls} left this match)` : 'No rerolls left';
+
+  // Rebuild only for new cards, so the marks still show what the choice was based on.
+  const key = `${state.round}/${turn.id}/${turn.n}/${turn.offers}`;
+  if (key !== pickKey) $('cards').replaceChildren(...turn.offers.map((id, i) => pickCard(id, i, p, mine)));
+  pickKey = key;
+  if (done) [...$('cards').children].forEach((b, i) => { b.disabled = true; b.classList.add(i === turn.chosen ? 'taken' : 'passed'); });
+}
+
+function pickCard(id, i, p, mine) {
+  const c = catalog[id], b = el('button', `card ${c.kind}`), top = el('span', 'kind', c.kind === 'combo' ? 'Combo' : ''), ul = el('ul');
+  if (mine) top.append(el('span', '', `Press ${i + 1}`));
+  for (const s of c.stats) ul.append(el('li', s[0] === '-' ? 'down' : 'up', s));
+  b.append(top, el('b', '', c.name), el('span', 'desc', c.desc));
+  if (c.requires.length) b.append(el('span', 'needs', c.requires.map((r) => catalog[r]?.name ?? r).join(' + ')));
+  const mark = markFor(id, p.cards, catalog);
+  if (mark) {
+    const names = mark.partners.map((r) => catalog[r]?.name ?? r).join(', ');
+    const text = !mark.ready ? (mark.mythic ? 'Mythic piece' : 'Combo piece')
+      : mark.mythic ? `Unlocks a mythic with ${names}` : `Combos with ${names}`;
+    b.append(el('span', `builds${mark.mythic ? ' mythic-name' : ''}${mark.ready ? ' ready' : ''}`, text));
+    if (mark.ready) b.classList.add(mark.mythic ? 'mythic-ready' : 'combo-ready');
   }
+  b.append(ul);
+  b.disabled = !mine;
+  b.onclick = () => choose(i);
+  return b;
 }
 
 function updatePickTimer() {
   const s = snaps.at(-1);
   if (!s) return;
+  if (state.turn?.chosen !== null) { $('pickNote').textContent = $('pickNote').dataset.text; return; }
   const text = $('pickNote').dataset.text, left = `${Math.ceil(s.T)}s left`;
   $('pickNote').textContent = text ? `${text}. ${left}` : left;
 }
@@ -436,7 +528,14 @@ function updateBanner(s) {
   for (const p of s.p) document.querySelector(`#hud [data-id="${p.i}"]`)?.classList.toggle('out', !p.al);
   let main = '', sub = '', color = '#fff';
   const w = winningSide(), me = s.p.find((p) => p.i === myId);
-  if (s.ph === 'countdown') { main = `Round ${state.round}`; sub = me ? state.map.name : 'You join next round';
+  $('banner').classList.toggle('cam', s.ph === 'killcam');
+  if (s.ph === 'killcam' && state.replay) {
+    const v = info(state.replay.victim), k = info(state.replay.killer);
+    main = !v ? '' : !k ? `${v.name} was finished by the level` : k === v ? `${v.name} did it to themselves`
+      : k.team && k.team === v.team ? `${k.name} got their own teammate, ${v.name}` : `${k.name} got ${v.name}`;
+    color = (k ?? v)?.color ?? '#fff';
+  }
+  else if (s.ph === 'countdown') { main = `Round ${state.round}`; sub = me ? state.map.name : 'You join next round';
     const [m, ...more] = state.mythics;
     if (m && catalog[m.card]) {
       main = `${info(m.player)?.name ?? 'Someone'} unlocked ${catalog[m.card].name}`;
