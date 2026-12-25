@@ -5,7 +5,7 @@ import { introAt } from './intro.js';
 import { draw, drawTitles, effect, clearEffects, screenToWorld } from './render.js';
 import { play, unlock, toggleMute, muted } from './audio.js';
 import { markFor } from './marks.js';
-import { setLevel, setTrack, tension, toggleMusic } from './music.js';
+import { setLevel, setPlaying, setTrack, tension, toggleMusic } from './music.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -49,7 +49,7 @@ function connect(name, room) {
   sock.onmessage = (e) => { if (sock === ws) receive(JSON.parse(e.data)); };
   sock.onclose = () => {
     if (sock !== ws) return;
-    if (myId) { show('lost', true); state = null; setLevel(0); }
+    if (myId) { show('lost', true); state = null; setPlaying(false); }
     else if (!$('error').textContent) $('error').textContent = 'Could not reach the server.';
   };
 }
@@ -61,6 +61,7 @@ function receive(m) {
   if (m.t === 'error') { $('error').textContent = m.text; }
   else if (m.t === 'joined') {
     myId = m.id; catalog = m.catalog;
+    setPlaying(true);
     $('roomCode').textContent = m.room;
     history.replaceState(null, '', `?room=${m.room}`);
     show('menu', false);

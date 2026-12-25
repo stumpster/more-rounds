@@ -428,7 +428,7 @@ const tests = {
     const lose = () => { run(g, 600, () => { if (g.phase === 'fight') { g.damage(b, 1e6, null, { pierceShield: true }); b.livesLeft = c.livesLeft = 0; g.damage(b, 1e6, null, { pierceShield: true }); g.damage(c, 1e6, null, { pierceShield: true }); g.damage(c, 1e6, null, { pierceShield: true }); } }); };
     lose(); assert.equal(g.phase, 'pick'); assert.equal(a.offers, null); assert.equal(c.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'bot took all three');
     g.pick(b, 0); assert(b.offers?.length === 4); g.pick(b, 0); assert(b.offers); run(g, 60 * 80); assert.equal(b.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'timeout fills the rest');
-    const e = new Game(reg, { random }); e.addPlayer('A'); const l = e.addPlayer('B'); e.configure({ toWin: 1 }); e.start(); run(e, 125); e.damage(l, 999); run(e, 115); assert.equal(e.phase, 'matchEnd');
+    const e = new Game(reg, { random }); e.addPlayer('A'); const l = e.addPlayer('B'); e.configure({ toWin: 1 }); e.start(); run(e, 125); e.damage(l, 999); run(e, 115); assert.equal(e.phase, 'matchEnd'); run(e, 290); assert.equal(e.phase, 'matchEnd'); run(e, 15); assert.equal(e.phase, 'lobby', 'back after five seconds');
   },
   'card marks: piece, ready combo, ready mythic'() {
     const cat = Object.fromEntries(reg.cards), at = (id, owned) => markFor(id, owned, cat);
