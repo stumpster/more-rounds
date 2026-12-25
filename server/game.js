@@ -3,8 +3,9 @@
 
 import { TICK, WORLD, BTN, newBody, copyBody, stepPlayer, boxHits, tiltContact } from '../shared/physics.js';
 import { chainLine } from '../shared/slab.js';
-import { solidsAt, hazardAt, carry, pitAt, pitIsFull } from '../shared/world.js';
+import { solidsAt, hazardAt, carry, pitAt, pitIsFull, cycleOf } from '../shared/world.js';
 import { RARITY_WEIGHT, MYTHIC_PIECE_WEIGHT } from '../content/base.js';
+import { CAST, EYES, MOUTHS } from '../content/cast.js';
 import { botInput } from './bot.js';
 
 const COLORS = ['#ff7a3d', '#4db5ff', '#b6e04b', '#ff6fae', '#ffd23f', '#a58bff'];
@@ -14,6 +15,8 @@ const MAX_BULLETS = 400;
 const MAX_ZONES = 90;
 const BULLET_LIFE = 7;
 const POISON_TIME = 3;
+const BARREL = { r: 20, hp: 30, gravity: 1800, blast: 150, hardLanding: 900 };   // lands faster than this: bang
+const MAX_BARRELS = 24;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round1 = (v) => Math.round(v * 10) / 10;
@@ -46,7 +49,13 @@ export class Game {
     this.broke = map.hanging.map((h) => h.chains.map(() => -1));
     this.slamT = map.hanging.map(() => 0);
     this.chains = map.hanging.map((h) => h.chains.map(() => h.chainHp));
-    this.solids = solidsAt(map, 0, this.broke);
+    this.walls = map.walls.map((w) => w.hp);
+    this.smashed = map.walls.map(() => -1);
+    this.pressed = map.buttons.map(() => -1);
+    this.jobs = [];          // things a button has set in motion: { at: tick, run }
+    this.solids = solidsAt(map, 0, this.broke, this.smashed, this.pressed);
+    this.barrels = [];
+    for (const b of map.barrels) this.addBarrel(b.x, b.y);
   }
 
   // ---------- roster ----------
@@ -56,6 +65,7 @@ export class Game {
     const used = new Set(this.players.map((p) => p.color));
     const p = {
       id: this.nextId++, name, bot, color: COLORS.find((c) => !used.has(c)) ?? COLORS[0],
+      face: this.rollFace(),
       wins: 0, cards: [], stats: null, hooks: [],
       ...newBody(WORLD.w / 2, -200),
       active: false, alive: false, hp: 0, livesLeft: 0, aim: 0, bits: 0,
@@ -69,6 +79,15 @@ export class Game {
     this.players.push(p);
     this.dirty = true;
     return p;
+  }
+
+  /** Random eyes and mouth, avoiding any already in the room while there are spares. */
+  rollFace() {
+    const spare = (n, part) => {
+      const all = Array.from({ length: n }, (_, i) => i), free = all.filter((i) => !this.players.some((p) => p.face[part] === i));
+      return this.pickOne(free.length ? free : all);
+    };
+    return { eyes: spare(EYES, 'eyes'), mouth: spare(MOUTHS, 'mouth') };
   }
 
   removePlayer(id) {
@@ -144,7 +163,23 @@ export class Game {
     this.roundNo = 0;
     this.lastWinner = null;
     this.startRound();
+    if (this.rules.introSeconds > 0) {
+      const cast = this.shuffle([...CAST]);
+      this.intro = {
+        seconds: this.rules.introSeconds, skips: [],
+        cards: this.players.map((p, i) => ({ id: p.id, nick: cast[i % cast.length][0], line: cast[i % cast.length][1] })),
+      };
+      this.setPhase('intro', this.rules.introSeconds * this.players.length);
+    }
     return true;
+  }
+
+  /** The intro ends early once every human has asked to skip it. */
+  skipIntro(p) {
+    if (this.phase !== 'intro' || this.intro.skips.includes(p.id)) return;
+    this.intro.skips.push(p.id);
+    this.dirty = true;
+    if (this.players.every((o) => o.bot || this.intro.skips.includes(o.id))) this.setPhase('countdown', this.rules.countdownSeconds);
   }
 
   toLobby() {
@@ -325,6 +360,7 @@ export class Game {
     }
 
     switch (this.phase) {
+      case 'intro': if (expired) this.setPhase('countdown', this.rules.countdownSeconds); break;
       case 'countdown': if (expired) this.setPhase('fight'); break;
       case 'fight': {
         const alive = this.players.filter((p) => p.alive);
@@ -388,8 +424,10 @@ export class Game {
       p.dots = p.dots.filter((d) => d.t > 0);
     }
     this.touchHazards();
+    this.stepButtons();
     for (const b of [...this.bullets]) this.stepBullet(b, dt);
     this.stepZones(dt);
+    this.stepBarrels(dt);
     this.bullets = this.bullets.filter((b) => !b.dead);
   }
 
@@ -442,7 +480,7 @@ export class Game {
   moveWorld() {
     this.roundTick++;
     this.pitY = pitAt(this.roundTick, this.rules.suddenDeathAfter);
-    this.solids = solidsAt(this.map, this.roundTick, this.broke);
+    this.solids = solidsAt(this.map, this.roundTick, this.broke, this.smashed, this.pressed);
     this.map.hanging.forEach((h, i) => {
       const n = this.map.solids.length + this.map.movers.length + i;
       const s = this.solids[n];
@@ -493,13 +531,133 @@ export class Game {
         if (Math.hypot(l.ax + dx * f - x, l.ay + dy * f - y) >= reach) return;
         any = true;
         this.chains[i][c] = Math.max(0, this.chains[i][c] - amount);
-        if (this.chains[i][c] === 0) {
-          this.broke[i][c] = this.roundTick;
-          this.fxAdd({ k: 'snap', x: l.bx, y: l.by, x2: Math.round(l.ax), y2: Math.round(l.ay) });
-        }
+        if (this.chains[i][c] === 0) this.snapChain(i, c, l);
       });
     });
     return any;
+  }
+
+  /** Snap chain c of hanging platform i. `l` is its line, from chainLine(). */
+  snapChain(i, c, l) {
+    this.chains[i][c] = 0;
+    this.broke[i][c] = this.roundTick;
+    this.fxAdd({ k: 'snap', x: l.bx, y: l.by, x2: Math.round(l.ax), y2: Math.round(l.ay) });
+  }
+
+  // ---------- breakable walls, barrels and buttons ----------
+
+  hurtWall(i, amount) {
+    if (!(this.walls[i] > 0)) return;
+    this.walls[i] = Math.max(0, this.walls[i] - amount);
+    if (this.walls[i]) return;
+    const w = this.map.walls[i];
+    this.smashed[i] = this.roundTick;
+    this.fxAdd({ k: 'smash', x: w.x, y: w.y, w: w.w, h: w.h });
+  }
+
+  /** Barrels do not block players. They fall, ride platforms, and go off when shot, blasted or dropped far. */
+  addBarrel(x, y, by = null) {
+    if (this.barrels.length >= MAX_BARRELS) return null;
+    const b = { id: this.nextId++, x, y, r: BARREL.r, vx: 0, vy: 0, hp: BARREL.hp, fuse: 0, by, on: -1, base: null, dead: false };
+    this.barrels.push(b);
+    return b;
+  }
+
+  /** `by` is the id of whoever gets the credit. A fuse makes neighbours go off one after another. */
+  hurtBarrel(b, amount, by, fuse = 0) {
+    if (b.dead || b.hp <= 0 || !(amount > 0)) return;
+    b.hp -= amount;
+    if (by != null) b.by = by;
+    if (b.hp > 0) return;
+    if (fuse) b.fuse = fuse; else this.burstBarrel(b);
+  }
+
+  burstBarrel(b) {
+    if (b.dead) return;
+    b.dead = true;
+    this.blast(b.x, b.y, BARREL.blast, this.rules.barrelDamage, this.player(b.by) ?? null, { knock: 1.7, echo: true, everyone: true });
+  }
+
+  stepBarrels(dt) {
+    for (const b of [...this.barrels]) {
+      if (b.dead) continue;
+      if (b.fuse && (b.fuse -= dt) <= 0) { this.burstBarrel(b); continue; }
+      if (b.on >= 0) {   // ride along
+        const now = this.solids[b.on];
+        if (now.gone) b.on = -1;
+        else Object.assign(b, carry(b, b.base, now));
+      }
+      const falling = b.vy;
+      b.vy = Math.min(1500, b.vy + BARREL.gravity * dt);
+      if (b.on >= 0) b.vx *= 0.9;
+      b.on = -1;
+      const steps = Math.max(1, Math.ceil(Math.max(Math.abs(b.vx), Math.abs(b.vy)) * dt / 8));
+      for (let i = 0; i < steps; i++) {
+        b.x += b.vx * dt / steps;
+        for (const s of this.solids) if (!s.rot && boxHits(b.x, b.y, b.r, s)) { b.x = b.x < s.x + s.w / 2 ? s.x - b.r : s.x + s.w + b.r; b.vx = 0; }
+        b.y += b.vy * dt / steps;
+        for (let j = 0; j < this.solids.length; j++) {
+          const s = this.solids[j];
+          if (!boxHits(b.x, b.y, b.r, s)) continue;
+          if (s.rot) {   // slides down a tilted platform
+            const n = tiltContact(b.x, b.y, b.r, s), into = Math.min(0, b.vx * n.nx + b.vy * n.ny);
+            b.x += n.nx * n.depth; b.y += n.ny * n.depth;
+            b.vx -= into * n.nx; b.vy -= into * n.ny;
+            if (n.ny > -0.55) continue;
+          } else if (b.vy >= 0) { b.y = s.y - b.r; b.vy = 0; }
+          else { b.y = s.y + s.h + b.r; b.vy = 0; continue; }
+          b.on = j;
+          b.base = s;
+        }
+      }
+      const landed = b.on >= 0 && falling > BARREL.hardLanding;
+      const onHead = falling > 500 && this.players.some((p) => p.alive && Math.hypot(p.x - b.x, p.y - b.y) < p.stats.size + b.r);
+      if (landed || onHead) this.burstBarrel(b);
+      else if (b.y - b.r > this.pitY) b.dead = true;
+    }
+    this.barrels = this.barrels.filter((b) => !b.dead);
+  }
+
+  /** Run `fn` after a delay, unless the round ends first. */
+  later(seconds, fn) { this.jobs.push({ at: this.roundTick + Math.round(seconds / TICK), run: fn }); }
+
+  buttonReady(i) {
+    const b = this.map.buttons[i], since = (n) => this.pressed[n] < 0 ? Infinity : (this.roundTick - this.pressed[n]) * TICK;
+    if (since(i) < b.cooldown) return false;
+    if (b.does === 'drop') return this.chains[b.target].some((hp) => hp > 0);
+    // Several buttons can share a platform; wait until it is home again.
+    return b.does !== 'move' || this.map.movers[b.target].buttons.every((n) => since(n) > cycleOf(this.map.movers[b.target]));
+  }
+
+  stepButtons() {
+    const due = this.jobs.filter((j) => j.at <= this.roundTick);
+    this.jobs = this.jobs.filter((j) => j.at > this.roundTick);
+    for (const j of due) j.run();
+    this.map.buttons.forEach((b, i) => {
+      if (!this.buttonReady(i)) return;
+      const p = this.players.find((o) => o.alive && o.on >= 0 && boxHits(o.x, o.y, o.stats.size, { x: b.x, y: b.y - b.h, w: b.w, h: b.h }));
+      if (!p) return;
+      this.pressed[i] = this.roundTick;
+      this.fxAdd({ k: 'press', x: b.x + b.w / 2, y: b.y, n: i });
+      this[`press_${b.does}`](b, p);
+    });
+  }
+
+  press_move() {}   // solidsAt() moves the platform from the press tick
+  press_drop(b) {
+    this.chains[b.target].forEach((hp, c) => { if (hp > 0) this.snapChain(b.target, c, chainLine(this.map, b.target, c, this.solids)); });
+  }
+  press_barrels(b, p) { b.at.forEach((x, i) => this.later(0.3 + i * 0.25, () => this.addBarrel(x, -60, p.id))); }
+  press_cannon(b, p) {
+    const angle = Math.atan2(b.to[1] - b.from[1], b.to[0] - b.from[0]);
+    for (let i = 0; i < b.shots; i++) this.later(0.4 + i * 0.13, () => {
+      if (!this.players.includes(p)) return;
+      const a = angle + (this.random() - 0.5) * 0.09;
+      const s = this.spawnBullet(p, a, { x: b.from[0] + Math.cos(angle) * 30, y: b.from[1] + Math.sin(angle) * 30, damage: this.rules.cannonDamage, size: 8, speed: 1050, gravity: 0, bounces: 0, homing: 0, explosion: 0, range: 0, tag: 'cannon' });
+      // A plain shot: none of the presser's upgrades, and it never hits them.
+      if (s) Object.assign(s, { hooks: [], growth: 0, lifesteal: 0, poison: 0, slow: 0, knockback: 1, ghost: 0, breakAt: 0, ownerSafe: true, armed: true });
+      this.fxAdd({ k: 'shot', x: b.from[0], y: b.from[1], a: angle, d: 60 });
+    });
   }
 
   // ---------- guns ----------
@@ -570,16 +728,17 @@ export class Game {
       b.x += b.vx * h;
       const ghost = b.age < b.ghost;
       let wall = !ghost && this.solidAt(b.x, b.y, tr);
-      if (wall && this.ricochet(b, wall, 'vx', h, tr)) { b.wall = this.solids.indexOf(wall); this.bounce(b); if (b.dead) return; }
+      if (wall && this.ricochet(b, wall, 'vx', h, tr)) { this.strike(b, wall); if (b.dead) return; }
       b.y += b.vy * h;
       wall = !ghost && this.solidAt(b.x, b.y, tr);
-      if (wall && this.ricochet(b, wall, 'vy', h, tr)) { b.wall = this.solids.indexOf(wall); this.bounce(b); if (b.dead) return; }
+      if (wall && this.ricochet(b, wall, 'vy', h, tr)) { this.strike(b, wall); if (b.dead) return; }
       if (b.caged) {
         if (b.x < tr ? b.vx < 0 : b.x > WORLD.w - tr && b.vx > 0) { b.vx *= -1; this.bounce(b); }
         if (b.y < tr ? b.vy < 0 : b.y > this.pitY - tr && b.vy > 0) { b.vy *= -1; this.bounce(b); }
         if (b.dead) return;
       }
       this.hitPlayers(b);
+      if (!b.dead) this.hitBarrels(b);
       if (!b.dead && this.hurtChains(this.bulletDamage(b), b.x, b.y, b.r + 5)) {
         this.fxAdd({ k: 'chain', x: b.x, y: b.y });
         this.killBullet(b);
@@ -610,6 +769,24 @@ export class Game {
     b.vx -= 2 * into * n.nx;
     b.vy -= 2 * into * n.ny;
     return true;
+  }
+
+  /** A shot meets terrain: hurt it if it is breakable, then bounce or land. */
+  strike(b, wall) {
+    b.wall = this.solids.indexOf(wall);
+    this.hurtWall(b.wall - (this.solids.length - this.walls.length), this.bulletDamage(b));
+    this.bounce(b);
+  }
+
+  hitBarrels(b) {
+    for (const o of this.barrels) {
+      const dx = o.x - b.x, dy = o.y - b.y;
+      // Only shots heading for it: you can shoot away from a barrel you stand beside.
+      if (o.dead || Math.hypot(dx, dy) > o.r + b.r || dx * b.vx + dy * b.vy <= 0) continue;
+      this.hurtBarrel(o, this.bulletDamage(b), b.owner);
+      this.killBullet(b);
+      return;
+    }
   }
 
   bounce(b) {
@@ -757,12 +934,16 @@ export class Game {
     if (!quiet) this.fxAdd({ k: 'heal', x: p.x, y: p.y, i: p.id });
   }
 
-  /** Hurts and pushes everyone in range except `owner` (and `except`). */
-  blast(x, y, radius, dmg, owner, { knock = 1, except, echo = false } = {}) {
+  /** Hurts and pushes everyone in range except `owner` (unless `everyone`) and `except`. */
+  blast(x, y, radius, dmg, owner, { knock = 1, except, echo = false, everyone = false } = {}) {
     this.fxAdd({ k: 'boom', x, y, r: radius, i: owner?.id });
     this.hurtChains(dmg, x, y, radius);
+    this.map.walls.forEach((w, i) => {
+      if (Math.hypot(x - clamp(x, w.x, w.x + w.w), y - clamp(y, w.y, w.y + w.h)) < radius) this.hurtWall(i, dmg);
+    });
+    for (const b of this.barrels) if (Math.hypot(b.x - x, b.y - y) < radius + b.r) this.hurtBarrel(b, dmg > 0 ? BARREL.hp : 0, owner?.id, 0.12);
     for (const p of this.players) {
-      if (!p.alive || p === owner || p === except) continue;
+      if (!p.alive || (p === owner && !everyone) || p === except) continue;
       const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy);
       if (d > radius + p.stats.size || p.shieldT > 0) continue;
       const f = 1 - 0.6 * clamp(d / radius, 0, 1), k = knock / (1 + p.stats.poise);
@@ -811,6 +992,8 @@ export class Game {
     return {
       t: 'snap', k: this.tickNo, ph: this.phase, T: round1(this.phaseT),
       rt: this.roundTick, br: this.broke, ch: this.chains.map((c) => c.map((hp) => Math.ceil(hp))),
+      wl: this.walls.map(Math.ceil), wb: this.smashed, bt: this.pressed,
+      bl: this.barrels.map((b) => [b.id, round1(b.x), round1(b.y), b.fuse ? 1 : 0]),
       sd: this.phase === 'fight' && this.pitY < WORLD.h ? 1 : 0,
       p: this.players.filter((p) => p.active).map((p) => ({
         i: p.id, x: round1(p.x), y: round1(p.y), vx: Math.round(p.vx), vy: Math.round(p.vy),
@@ -833,9 +1016,9 @@ export class Game {
     return {
       t: 'state', phase: this.phase, round: this.roundNo, winner: this.lastWinner,
       toWin: this.rules.roundsToWin, picks: this.rules.picksPerRound, pitAfter: this.rules.suddenDeathAfter,
-      map: this.map, mythics: this.mythics,
+      map: this.map, mythics: this.mythics, intro: this.phase === 'intro' ? this.intro : null,
       players: this.players.map((p) => ({
-        id: p.id, name: p.name, bot: p.bot, color: p.color, wins: p.wins, cards: p.cards,
+        id: p.id, name: p.name, bot: p.bot, color: p.color, face: p.face, wins: p.wins, cards: p.cards,
         picking: !!p.offers, picksLeft: p.offers ? p.picksLeft : 0, active: p.active, stats: p.stats,
       })),
     };

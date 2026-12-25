@@ -3,7 +3,7 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ink); color: var(--text);
   font: 16px/1.45 Bahnschrift, "DIN Alternate", "Trebuchet MS", system-ui, sans-serif; user-select: none; }
-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+#game { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
 h1, h2, p { margin: 0; }
 h1 { font-size: 44px; line-height: 1; font-weight: 700; }
 h2 { font-size: 26px; line-height: 1.15; }
@@ -31,7 +31,8 @@ button:disabled { opacity: .45; cursor: default; }
 #roster { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 #roster li { display: flex; align-items: center; gap: 10px; }
 #roster small { color: var(--dim); }
-.dot { width: 16px; height: 16px; border-radius: 50%; background: var(--c); flex: none; }
+.portrait { width: 38px; height: 38px; flex: none; }
+#skip { position: fixed; right: 20px; bottom: 16px; z-index: 1; font-size: 14px; color: #fff; background: #000a; padding: 6px 12px; border-radius: 6px; }
 .keys { margin: 0; display: grid; gap: 4px; font-size: 14px; border-top: 1px solid var(--line); padding-top: 14px; }
 .keys div { display: flex; gap: 12px; }
 .keys dt { width: 105px; font-weight: 600; }

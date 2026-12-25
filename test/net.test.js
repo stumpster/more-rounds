@@ -39,7 +39,9 @@ try {
   a.say({ t: 'settings', toWin: 3, picks: 2 });
   await until(() => b.state.toWin === 3 && b.state.picks === 2, 'settings to reach everyone');
   a.say({ t: 'start' });
-  await until(() => a.snap?.ph === 'fight', 'fight');
+  await until(() => b.state.phase === 'intro', 'intro');
+  a.say({ t: 'skip' }); b.say({ t: 'skip' });
+  await until(() => a.snap?.ph === 'fight', 'fight', 6000);
 
   // Bob hops (to clear walls) into the pit until he dies; Ann should win and Bob should pick.
   let seq = 0;

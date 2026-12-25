@@ -73,6 +73,21 @@ hazards: [
 ],
 ```
 
+Things players can break or set off:
+
+```js
+walls: [{ x: 600, y: 680, w: 28, h: 100, hp: 120 }],   // bricks
+barrels: [{ x: 800, y: 760 }],                         // hurt everyone nearby, and set each other off
+buttons: [                                             // y is the floor; any player touching it sets it off
+  { x: 340, y: 790, does: 'move', target: 0 },         // movers[0], which needs mode: 'triggered'
+  { x: 772, y: 520, does: 'drop', target: 0 },         // cuts every chain of hanging[0]
+  { x: 140, y: 510, does: 'barrels', at: [480, 800] }, // drops barrels from the sky
+  { x: 160, y: 420, does: 'cannon', from: [110, 505], to: [1200, 535], shots: 6 },
+],
+```
+
+Buttons accept `cooldown` in seconds. Triggered movers slide out in `seconds`, wait for `hold`, then return.
+
 `phase` (0 to 1) offsets the timing of anything that moves. Damaging hazards accept `damage`, and all but fans accept `knock`. Defaults are in `shared/world.js`.
 
 Your own bullets can hit you once they have left you. Set the `friendlyFire` rule to 0 to turn that off, or set `bullet.ownerSafe = true` in a hook to exempt one shot.
@@ -103,5 +118,6 @@ Useful `game` methods: `damage`, `heal`, `blast`, `spawnBullet`, `teleport`, `sw
 - `shared/world.js`, `shared/slab.js`: moving platforms and hazards, and swinging platforms; also run by both
 - `server/game.js`: match rules and combat, no networking
 - `server/index.js`: web server, rooms, WebSockets
-- `public/`: browser client
+- `public/`: browser client (`faces.js`, `intro.js` and `music.js` are self-contained)
+- `content/cast.js`: nicknames for the intro
 - `npm test`: simulation tests and a two-client network test

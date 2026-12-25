@@ -36,12 +36,15 @@ export const RULES = {
   picksPerRound: 1,       // upgrades each loser takes; also a lobby setting
   cardsOffered: 4,
   pickSeconds: 25,        // per upgrade
+  introSeconds: 2.3,      // per player, before round 1; 0 turns the intro off
   countdownSeconds: 2,
   roundEndSeconds: 1.8,
   suddenDeathAfter: 60,   // seconds; then the pit rises and swallows the level
   friendlyFire: 1,        // 1 = your own bullets can hit you once they have left you
   maxShieldBounces: 2,    // a shot that has bounced off this many shields is destroyed by the next
   pitDamage: 20,
+  barrelDamage: 45,       // at the centre of the blast; hurts everyone, whoever set it off
+  cannonDamage: 22,       // per shot from a button's cannon
   crushDamage: 40,        // pinned by a moving or falling platform
   maxPlayers: 6,
 };

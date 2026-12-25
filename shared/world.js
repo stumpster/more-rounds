@@ -22,30 +22,45 @@ function travel(o, t) {
   return 0.5 - 0.5 * Math.cos(TAU * (t / T + o.phase));
 }
 
-const along = (o, tick) => {
+const WARNING = 0.45;   // seconds between a button press and its platform moving
+/** Seconds from the press until a triggered platform is home again. */
+export const cycleOf = (o) => WARNING + o.seconds + o.hold + 1;
+/** Travel of a platform that waits for one of its buttons. `pressed` holds each button's last press tick, or -1. */
+function triggered(o, tick, pressed) {
+  const at = Math.max(-1, ...o.buttons.map((b) => pressed[b] ?? -1));
+  const u = (tick - at) * TICK - WARNING;
+  if (at < 0 || u <= 0) return 0;
+  if (u < o.seconds) return u / o.seconds;
+  return Math.max(0, Math.min(1, 1 - (u - o.seconds - o.hold)));
+}
+
+const along = (o, tick, pressed = []) => {
   if (!o.to) return { x: o.x, y: o.y };
-  const f = travel(o, tick * TICK);
+  const f = o.mode === 'triggered' ? triggered(o, tick, pressed) : travel(o, tick * TICK);
   return { x: o.x + (o.to[0] - o.x) * f, y: o.y + (o.to[1] - o.y) * f };
 };
 
 /**
- * Every solid at `tick`: fixed ones, then movers, then hanging platforms.
+ * Every solid at `tick`: fixed ones, then movers, hanging platforms and breakable walls.
  * Indexes are stable all round, so a player can remember what they stand on.
  * `broke[i][c]` is the tick chain c of hanging platform i snapped, or -1.
+ * `smashed` and `pressed` are the same for walls and buttons.
  */
-export function solidsAt(map, tick, broke = []) {
-  if (!map.movers.length && !map.hanging.length) return map.solids;
+export function solidsAt(map, tick, broke = [], smashed = [], pressed = []) {
+  if (!map.movers.length && !map.hanging.length && !map.walls.length) return map.solids;
   const out = map.solids.slice();
   const add = (o, now, before) => out.push({
     x: now.x, y: now.y, w: o.w, h: o.h, dyn: true, gone: now.y > WORLD.h + 100,
     vx: (now.x - before.x) / TICK, vy: (now.y - before.y) / TICK,
   });
-  for (const m of map.movers) add(m, along(m, tick), along(m, tick - 1));
+  for (const m of map.movers) add(m, along(m, tick, pressed), along(m, tick - 1, pressed));
   if (map.hanging.length && !broke.length) broke = map.hanging.map((h) => h.chains.map(() => -1));
   map.hanging.forEach((_, i) => out.push(slabAt(map, i, tick, broke)));
+  map.walls.forEach((w, i) => out.push(smashed[i] >= 0 && tick > smashed[i] ? RUBBLE : w));
   return out;
 }
 
+const RUBBLE = { x: 0, y: 1e5, w: 1, h: 1, gone: true };   // keeps a broken wall's index
 const RISE = 20, HIGHEST = 120;   // px per second, and the y where it stops
 /** Surface of the pit. It starts to climb once the round has lasted `after` seconds. */
 export const pitAt = (tick, after) => Math.min(WORLD.h, Math.max(HIGHEST, WORLD.h - (tick * TICK - after) * RISE));
@@ -90,9 +105,10 @@ export function normalizeMap(m) {
     return check({ x, y, w, h }, ['x', 'y', 'w', 'h'], 'solid');
   });
   const movers = (m.movers ?? []).map((o) => {
-    const v = check({ seconds: 4, phase: 0, mode: 'glide', ...o }, ['x', 'y', 'w', 'h', 'seconds', 'phase'], 'mover');
+    const wait = o.mode === 'triggered';
+    const v = check({ seconds: wait ? 0.35 : 4, phase: 0, mode: 'glide', ...(wait && { hold: 1.5, buttons: [] }), ...o }, ['x', 'y', 'w', 'h', 'seconds', 'phase'], 'mover');
     if (!v.to) throw new Error(`map "${m.id}": mover needs "to"`);
-    if (!(v.seconds >= (v.mode === 'piston' ? 1.6 : 0.5))) throw new Error(`map "${m.id}": mover "seconds" is too short`);
+    if (!(v.seconds >= (v.mode === 'piston' ? 1.6 : wait ? 0.15 : 0.5))) throw new Error(`map "${m.id}": mover "seconds" is too short`);
     return v;
   });
   const hanging = (m.hanging ?? []).map((o, i, all) => {
@@ -111,5 +127,26 @@ export function normalizeMap(m) {
     const v = { seconds: 4, phase: 0, ...HAZARDS[o.type], ...o };
     return check(v, ['x', 'y', ...(v.r ? ['r'] : ['w', 'h'])], o.type);
   });
-  return { id: m.id, name: m.name ?? m.id, hue: m.hue ?? 200, spawns: m.spawns, solids, movers, hanging, hazards };
+  const walls = (m.walls ?? []).map((o) => check({ hp: 120, ...o }, ['x', 'y', 'w', 'h', 'hp'], 'wall'));
+  const barrels = (m.barrels ?? []).map((o) => check({ ...o }, ['x', 'y'], 'barrel'));
+  const buttons = (m.buttons ?? []).map((o, i) => {
+    const v = check({ w: 56, h: 12, cooldown: 7, ...o }, ['x', 'y', 'w', 'h', 'cooldown'], 'button');
+    const bad = (why) => { throw new Error(`map "${m.id}": button ${i} ${why}`); };
+    if (v.does === 'move') {
+      const o2 = movers[v.target];
+      if (o2?.mode !== 'triggered') bad('needs "target": the index of a mover with mode "triggered"');
+      o2.buttons = [...o2.buttons, i];
+      v.cooldown = Math.max(v.cooldown, cycleOf(o2));
+    } else if (v.does === 'drop') {
+      if (!hanging[v.target]) bad('needs "target": the index of a hanging platform');
+      v.cooldown = 9999;   // it can only fall once
+    } else if (v.does === 'barrels') {
+      if (!v.at?.length || !v.at.every(Number.isFinite)) bad('needs "at": a list of x positions');
+    } else if (v.does === 'cannon') {
+      if (![v.from, v.to].every((q) => q?.length === 2 && q.every(Number.isFinite))) bad('needs "from" and "to": [x, y]');
+      v.shots ??= 6;
+    } else bad(`cannot do "${v.does}"`);
+    return v;
+  });
+  return { id: m.id, name: m.name ?? m.id, hue: m.hue ?? 200, spawns: m.spawns, solids, movers, hanging, hazards, walls, barrels, buttons };
 }

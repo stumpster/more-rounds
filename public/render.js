@@ -1,4 +1,6 @@
 import { WORLD, TICK } from '/shared/physics.js';
+import { drawFace } from './faces.js';
+import { drawIntro } from './intro.js';
 import { chainLine } from '/shared/slab.js';
 import { hazardAt, solidsAt } from '/shared/world.js';
 
@@ -53,6 +55,10 @@ export function effect(e, player) {
     case 'chain': burst(e.x, e.y, '#ffe9b8', 8, 260, { size: 3, life: 0.25 }); break;
     case 'snap': for (let f = 0; f <= 1; f += 0.05) burst(e.x + (e.x2 - e.x) * f, e.y + (e.y2 - e.y) * f, '#c9d3d6', 1, 200, { size: 5, life: 0.8 }); kick(4); break;
     case 'slam': burst(e.x, e.y, '#d8cfc4', 20, Math.min(420, e.d * 0.6), { angle: -Math.PI / 2, spread: 1.4, life: 0.5 }); kick(Math.min(14, e.d / 60)); break;
+    case 'smash':
+      for (let i = 0; i < 26; i++) burst(e.x + Math.random() * e.w, e.y + Math.random() * e.h, i % 3 ? '#c98a5e' : '#8a5638', 1, 340, { size: 8, life: 0.8 });
+      kick(7); break;
+    case 'press': rings.push({ x: e.x, y: e.y - 6, r: 60, t: 0.35, life: 0.35, color: buttonColor(e.n) }); break;
     case 'freeze': burst(e.x, e.y, '#c8f1ff', 26, 300, { size: 5, life: 0.6 }); kick(6); break;
     case 'beam': beams.push({ x: e.x, r: e.r, t: 0.35 }); kick(12); break;
     case 'mythic': kick(12); break;
@@ -62,6 +68,9 @@ export function effect(e, player) {
   }
 }
 export function clearEffects() { beams = []; particles = []; rings = []; texts = []; flash.clear(); }
+
+const BUTTON_COLORS = ['#ffd23f', '#5fe0c0', '#ff7ad0', '#8fb8ff'];
+const buttonColor = (i) => BUTTON_COLORS[i % BUTTON_COLORS.length];
 
 const circle = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); };
 
@@ -93,10 +102,9 @@ function drawPlayer(p, info, isMe) {
   if (p.fx & 2) { ctx.fillStyle = '#9fe4ff88'; circle(0, 0, r * 0.96); ctx.fill(); }
   ctx.restore();
 
-  // eyes follow the aim
-  const ax = Math.cos(p.a), ay = Math.sin(p.a);
-  ctx.fillStyle = '#10171c';
-  for (const side of [-1, 1]) { circle(ax * r * 0.34 + side * r * 0.23, ay * r * 0.3 - r * 0.12, r * 0.13); ctx.fill(); }
+  // the face follows the aim
+  const blink = (performance.now() / 1000 + p.i * 1.7) % 4.3 < 0.13;
+  drawFace(ctx, r, p.a, info.face, c, flash.has(p.i) ? 'hurt' : blink || p.fx & 4 ? 'blink' : '');
 
   // gun
   ctx.rotate(p.a);
@@ -144,7 +152,7 @@ function drawAim(me, info, mouse) {
   }
 }
 
-function drawWorld({ map, solids, time = 0, chains = [] }, hue) {
+function drawWorld({ map, solids, time = 0, chains = [], walls = [], pressed = [], barrels = [] }, hue) {
   solids ??= solidsAt(map, 0);
   const secs = time * TICK;
 
@@ -196,7 +204,9 @@ function drawWorld({ map, solids, time = 0, chains = [] }, hue) {
     });
   });
 
-  const fixed = map.solids.length, moving = fixed + map.movers.length;
+  const fixed = map.solids.length, moving = fixed + map.movers.length, slabs = moving + map.hanging.length;
+  // A stripe in the button's colour shows what it controls.
+  const stripe = (does, target) => { const i = map.buttons.findIndex((b) => b.does === does && b.target === target); return i < 0 ? null : buttonColor(i); };
   // movers first, so pistons slide out from inside the walls
   for (const i of [...solids.keys()].sort((a, b) => (a < fixed) - (b < fixed))) {
     const s = solids[i];
@@ -208,15 +218,31 @@ function drawWorld({ map, solids, time = 0, chains = [] }, hue) {
     } else if (i < moving) {
       const piston = map.movers[i - fixed].mode === 'piston';
       ctx.fillStyle = piston ? '#d9a53a' : `hsl(${hue} 30% 50%)`; ctx.fillRect(s.x, s.y, s.w, s.h);
-      ctx.fillStyle = piston ? '#ffd97a' : `hsl(${hue} 55% 78%)`; ctx.fillRect(s.x, s.y, s.w, 5);
-    } else {
+      ctx.fillStyle = piston ? '#ffd97a' : stripe('move', i - fixed) ?? `hsl(${hue} 55% 78%)`; ctx.fillRect(s.x, s.y, s.w, 5);
+    } else if (i >= slabs) drawWall(s, (walls[i - slabs] ?? s.hp) / s.hp);
+    else {
       ctx.save();
       ctx.transform(s.c, s.s, -s.s, s.c, s.cx, s.cy);
       ctx.fillStyle = '#8b7763'; ctx.fillRect(-s.hw, -s.hh, s.hw * 2, s.hh * 2);
-      ctx.fillStyle = '#c9b39a'; ctx.fillRect(-s.hw, -s.hh, s.hw * 2, 5);
+      ctx.fillStyle = stripe('drop', i - moving) ?? '#c9b39a'; ctx.fillRect(-s.hw, -s.hh, s.hw * 2, 5);
       ctx.restore();
     }
   }
+
+  map.buttons.forEach((b, i) => {
+    const down = pressed[i] >= 0 && (time - pressed[i]) * TICK < b.cooldown, h = down ? 4 : b.h, c = stripe(b.does, b.target ?? -1) ?? buttonColor(i);
+    ctx.fillStyle = '#1b2328'; ctx.fillRect(b.x - 5, b.y - 4, b.w + 10, 4);
+    ctx.globalAlpha = down ? 0.45 : 1;
+    ctx.fillStyle = c; ctx.beginPath(); ctx.roundRect(b.x, b.y - h - 2, b.w, h + 2, [5, 5, 0, 0]); ctx.fill();
+    ctx.globalAlpha = 1;
+    if (b.does !== 'cannon') return;
+    ctx.save(); ctx.translate(...b.from); ctx.rotate(Math.atan2(b.to[1] - b.from[1], b.to[0] - b.from[0]));
+    ctx.fillStyle = '#48545a'; ctx.fillRect(-10, -13, 48, 26);
+    ctx.fillStyle = c; ctx.fillRect(30, -15, 8, 30);
+    ctx.fillStyle = '#6a787f'; circle(0, 0, 20); ctx.fill();
+    ctx.restore();
+  });
+  for (const b of barrels) drawBarrel(b, secs);
 
   for (const h of map.hazards) {
     if (h.type === 'spikes') {
@@ -237,6 +263,36 @@ function drawWorld({ map, solids, time = 0, chains = [] }, hue) {
       ctx.lineWidth = 5; ctx.strokeStyle = '#ff6a5e'; circle(at.x, at.y, h.r - 3); ctx.stroke();
     }
   }
+}
+
+/** `f` is the health left, 1 to 0. Cracks spread as it drops. */
+function drawWall(s, f) {
+  ctx.fillStyle = '#a8674a'; ctx.fillRect(s.x, s.y, s.w, s.h);
+  ctx.save(); ctx.beginPath(); ctx.rect(s.x, s.y, s.w, s.h); ctx.clip();
+  ctx.strokeStyle = '#6e3f2c'; ctx.lineWidth = 2; ctx.lineCap = 'butt';
+  for (let y = s.y, row = 0; y < s.y + s.h; y += 15, row++) {   // bricks
+    ctx.beginPath(); ctx.moveTo(s.x, y); ctx.lineTo(s.x + s.w, y); ctx.stroke();
+    for (let x = s.x + (row % 2 ? 10 : 22); x < s.x + s.w; x += 24) { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y + 15); ctx.stroke(); }
+  }
+  const n = Math.ceil((1 - f) * 7);
+  ctx.strokeStyle = '#1d0f0a'; ctx.lineWidth = 3;
+  for (let i = 0; i < n; i++) {
+    let x = s.x + s.w / 2, y = s.y + s.h * ((i * 0.618 + 0.3) % 1);
+    ctx.beginPath(); ctx.moveTo(x, y);
+    for (let k = 0; k < 3; k++) { x += (i % 2 ? 1 : -1) * s.w * 0.22; y += Math.sin(i * 5 + k * 2.4) * 16; ctx.lineTo(x, y); }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawBarrel({ x, y, lit }, secs) {
+  ctx.save(); ctx.translate(x, y);
+  ctx.fillStyle = lit && Math.sin(secs * 60) > 0 ? '#fff' : '#d8432f';
+  ctx.beginPath(); ctx.roundRect(-16, -20, 32, 40, 5); ctx.fill();
+  ctx.fillStyle = '#8f2417'; ctx.fillRect(-17, -12, 34, 4); ctx.fillRect(-17, 9, 34, 4);
+  ctx.fillStyle = '#ffd23f'; ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(8, 7); ctx.lineTo(-8, 7); ctx.fill();
+  ctx.fillStyle = '#2b1a08'; ctx.fillRect(-1.3, -2.5, 2.6, 5); ctx.fillRect(-1.3, 3.6, 2.6, 2);
+  ctx.restore();
 }
 
 function drawZones({ zones = [], players, time = 0 }) {
@@ -280,6 +336,13 @@ function drawZones({ zones = [], players, time = 0 }) {
       ctx.globalAlpha = 1;
     }
   }
+}
+
+/** The opening titles, `t` seconds in. */
+export function drawTitles(intro, players, t) {
+  const dpr = resize();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawIntro(ctx, innerWidth, innerHeight, intro, players, t, calm.matches);
 }
 
 /** scene: { map, players: [{...snapshot, info}], bullets, meId, mouse } */
