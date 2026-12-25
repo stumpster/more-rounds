@@ -21,7 +21,7 @@ Open http://localhost:3000, create a room, and share the invite link. Rooms hold
 | Space or W | Jump, wall jump |
 | S | Fall faster |
 | Left click | Shoot |
-| Right click | Shield. Also blocks the pit's damage if it is up when you hit the bottom |
+| Right click | Shield. A shot can bounce off two shields; a third destroys it. Also blocks the pit's damage if it is up when you hit the bottom |
 | M | Mute everything |
 | N | Music on or off |
 

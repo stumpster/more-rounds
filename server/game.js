@@ -503,7 +503,7 @@ export class Game {
     this.run(p.hooks, 'onShoot', { player: p });
   }
 
-  /** opts overrides: damage, size, speed, gravity, bounces, homing, explosion, range, x, y, tag */
+  /** opts overrides: damage, size, speed, gravity, bounces, homing, explosion, range, x, y, tag, shieldBounces */
   spawnBullet(p, angle, opts = {}) {
     if (this.bullets.length >= MAX_BULLETS) return null;
     const s = p.stats;
@@ -525,7 +525,7 @@ export class Game {
       homing: opts.homing ?? s.homing, explosion: opts.explosion ?? s.explosion,
       growth: s.growth, lifesteal: s.lifesteal, poison: s.poison, poisonLeech: s.poisonLeech, tag: opts.tag, slow: s.slow, knockback: s.knockback,
       range: opts.range ?? s.range, travelled: 0,
-      hooks: p.hooks, age: 0, dead: false, armed: false, ownerSafe: false,
+      hooks: p.hooks, age: 0, dead: false, armed: false, ownerSafe: false, shieldBounces: opts.shieldBounces ?? 0,
       ghost: s.ghost, breakAt: s.shieldBreak, caged: false, wall: -1,
     };
     this.bullets.push(b);
@@ -687,6 +687,12 @@ export class Game {
 
   /** Reverse the shot. Gravity is symmetric, so it retraces its arc to the shooter. */
   reflect(b, p) {
+    if (b.shieldBounces >= this.rules.maxShieldBounces) {   // no endless rallies between two shields
+      b.dead = true;
+      this.fxAdd({ k: 'tick', x: b.x, y: b.y, c: b.color });
+      return;
+    }
+    b.shieldBounces++;
     const power = p.stats.reflectPower;
     const from = this.player(b.owner);
     b.vx *= -power;

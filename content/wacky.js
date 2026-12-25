@@ -19,7 +19,7 @@ export default function (api) {
       const angle = Math.atan2(bullet.vy, bullet.vx), speed = Math.hypot(bullet.vx, bullet.vy);
       for (const turn of [-0.2, 0, 0.2]) {
         game.spawnBullet(player, angle + turn, { x: bullet.x, y: bullet.y, speed, tag: 'split',
-          damage: bullet.damage * 0.5, size: Math.max(3, bullet.r * 0.75), gravity: bullet.g, bounces: bullet.bounces });
+          damage: bullet.damage * 0.5, size: Math.max(3, bullet.r * 0.75), gravity: bullet.g, bounces: bullet.bounces, shieldBounces: bullet.shieldBounces });
       }
     } } });
   card({ id: 'yo-yo', name: 'Yo-Yo', desc: 'Shots turn around and come back. Miss them twice, hit them once.',

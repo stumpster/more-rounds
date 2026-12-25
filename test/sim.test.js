@@ -404,6 +404,16 @@ const tests = {
     assert(size([]) < size(['heavy-slug']) && size(['heavy-slug']) < size(['heavy-slug', 'glass-cannon']));
     assert(size(['scattergun']) < size([])); assert(size([], { damage: 1e6 }) <= 320);
   },
+  'a shot bounces off shields twice, then the third destroys it'() {
+    for (const cards of [[], ['powder-keg'], full('untouchable')]) {
+      const { g, a, b } = duel(cards, cards); b.x = 640;
+      const s = g.spawnBullet(a, 0, { gravity: 0 }); let n = 0;
+      while (!s.dead && n++ < 600) { a.shieldT = b.shieldT = 0.3; g.tick(); }
+      const count = (k) => g.fx.filter((e) => e.k === k).length;
+      assert(s.dead && n < 300, 'destroyed'); assert.equal(count('reflect'), 2); assert.equal(count('boom'), 0, 'quietly');
+      assert.equal(a.hp, a.stats.maxHp); assert.equal(b.hp, b.stats.maxHp);
+    }
+  },
   'hazards: saw and spikes hurt, bumper only bounces, shield blocks damage, fan lifts'() {
     let d = duel(); rig(d.g, { hazards: [{ type: 'saw', x: 380, y: 800 }] }); run(d.g, 2); assert.equal(d.a.hp, 70); assert(d.a.vx > 0);
     run(d.g, 10); assert.equal(d.a.hp, 70, 'not every tick');

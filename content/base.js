@@ -39,6 +39,7 @@ export const RULES = {
   roundEndSeconds: 1.8,
   suddenDeathAfter: 60,   // seconds; then the pit rises and swallows the level
   friendlyFire: 1,        // 1 = your own bullets can hit you once they have left you
+  maxShieldBounces: 2,    // a shot that has bounced off this many shields is destroyed by the next
   pitDamage: 20,
   crushDamage: 40,        // pinned by a moving or falling platform
   maxPlayers: 6,
