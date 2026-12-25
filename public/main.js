@@ -1,5 +1,5 @@
 import { TICK, BTN, newBody, copyBody, stepPlayer } from '/shared/physics.js';
-import { solidsAt, carry, pitAt } from '/shared/world.js';
+import { solidsAt, carry, pitAt, fansAt } from '/shared/world.js';
 import { drawBlob } from './faces.js';
 import { introAt, warmUp } from './intro.js';
 import { draw, drawTitles, effect, clearEffects, screenToWorld } from './render.js';
@@ -100,7 +100,7 @@ function onSnap(s) {
   else {
     // Rewind to the server's answer, then replay inputs it has not seen yet.
     const st = info(myId).stats;
-    pending.forEach((i, n) => stepPlayer(body, i.bits, st, solidsNow(worldT - pending.length + 1 + n), fans(), pitAt(worldT - pending.length + 1 + n, state.pitAfter)));
+    pending.forEach((i, n) => stepPlayer(body, i.bits, st, solidsNow(worldT - pending.length + 1 + n), fansNow(worldT - pending.length + 1 + n), pitAt(worldT - pending.length + 1 + n, state.pitAfter)));
     const dx = body.x - old.x, dy = body.y - old.y;
     prev.x += dx; prev.y += dy;
     if (wasPredicting && Math.hypot(dx, dy) < 140) { err.x -= dx; err.y -= dy; } else err.x = err.y = 0;
@@ -114,7 +114,7 @@ function onSnap(s) {
 }
 
 const solidsNow = (t) => { const s = snaps.at(-1); return solidsAt(state.map, t, s?.br, s?.wb, s?.bt); };
-const fans = () => state.map.hazards.filter((h) => h.type === 'fan');
+const fansNow = (t) => fansAt(state.map, t, snaps.at(-1)?.tu);
 let introStart = null, introCue = '';
 /** Draw the titles and fire a sound on each cut and each freeze. */
 function runIntro() {
@@ -177,7 +177,7 @@ function step() {
   send({ t: 'in', s: seq, m: bits, a: Math.round(aimAngle() * 1000) / 1000 });
   pending.push({ seq, bits });
   if (pending.length > 120) pending.shift();
-  stepPlayer(body, bits, info(myId).stats, solidsNow(worldT), fans(), pitAt(worldT, state.pitAfter));
+  stepPlayer(body, bits, info(myId).stats, solidsNow(worldT), fansNow(worldT), pitAt(worldT, state.pitAfter));
 }
 
 // ---------- frame loop ----------
@@ -220,7 +220,8 @@ function buildScene(alpha) {
   // makes shield timing match what you see.
   const ahead = Math.min(0.1, Math.max(0, now - latest.t));
   scene.zones = latest.z;
-  Object.assign(scene, { walls: latest.wl, pressed: latest.bt });
+  Object.assign(scene, { walls: latest.wl, pressed: latest.bt, turns: latest.tu });
+  scene.balls = b.wr.map((q, i) => (q.length === 3 && a.wr[i].length === 3 ? [0, lerp(a.wr[i][1], q[1], f), lerp(a.wr[i][2], q[2], f)] : q));
   scene.barrels = b.bl.map(([id, x, y, lit]) => {
     const o = a.bl.find((q) => q[0] === id);
     return { x: o ? lerp(o[1], x, f) : x, y: o ? lerp(o[2], y, f) : y, lit };
@@ -247,6 +248,7 @@ requestAnimationFrame(frame);
 // ---------- interface ----------
 
 $('start').onclick = () => send({ t: 'start' });
+$('toLobby').onclick = () => send({ t: 'lobby' });
 $('addBot').onclick = () => send({ t: 'addBot' });
 $('removeBot').onclick = () => send({ t: 'removeBot' });
 const sendSettings = () => send({ t: 'settings', toWin: Number($('toWin').value), picks: Number($('picksPer').value) });
@@ -276,13 +278,53 @@ function choose(i) {
   offers = null;
 }
 
+// key, label, format, and which end of the scale is the shameful one
+const SHAME = [
+  ['accuracy', 'Accuracy', (v) => `${v}%`, 'low'], ['dealt', 'Damage dealt', String, 'low'],
+  ['selfDamage', 'Damage to self', String, 'high'], ['pits', 'Falls in the pit', String, 'high'],
+  ['wasted', 'Wasted shields', String, 'high'], ['quickest', 'Fastest exit', (v) => `${v}s`, 'low'],
+];
+function showResults(isHost) {
+  const winner = info(state.winner), report = state.report ?? [];
+  $('resultTitle').textContent = `${winner?.name ?? 'Nobody'} wins the match`;
+  $('resultTitle').style.color = winner?.color ?? '';
+  // Only call out a worst when somebody did better.
+  const worst = (key, end) => {
+    const all = report.map((r) => r.stats[key]).filter((v) => v !== null);
+    const lo = Math.min(...all), hi = Math.max(...all);
+    return lo === hi ? null : end === 'low' ? lo : hi;
+  };
+  $('roasts').replaceChildren(...report.flatMap((r) => {
+    const p = info(r.id);
+    if (!p) return [];   // left already
+    const box = el('div', 'roast'), face = el('canvas'), c = face.getContext('2d'), who = el('div'), name = el('span', 'name', `${p.name} `), dl = el('dl');
+    box.style.setProperty('--c', p.color);
+    face.width = face.height = 128;
+    c.translate(64, 60);
+    drawBlob(c, 52, p.color, p.face, 0.15, { gun: false });
+    name.append(el('small', '', `${r.wins} ${r.wins === 1 ? 'win' : 'wins'}`));
+    who.append(name, el('b', '', r.title));
+    for (const [key, label, format, end] of SHAME) {
+      const v = r.stats[key], row = el('div', v !== null && v === worst(key, end) ? 'worst' : '');
+      row.append(el('dt', '', label), el('dd', '', v === null ? '-' : format(v)));
+      dl.append(row);
+    }
+    box.append(face, who, el('p', '', r.line), dl);
+    return [box];
+  }));
+  show('toLobby', isHost);
+  $('resultNote').textContent = isHost ? '' : `Waiting for ${info(state.host)?.name ?? 'the host'} to return to the lobby.`;
+}
+
 const mythicOf = (id) => catalog[state.mythics.find((m) => m.player === id)?.card];
 
 function refreshUI() {
   const { phase, players, host } = state;
   const isHost = host === myId;
   show('lobby', phase === 'lobby');
-  show('hud', phase !== 'lobby' && phase !== 'intro');
+  show('hud', !['lobby', 'intro', 'matchEnd'].includes(phase));
+  show('results', phase === 'matchEnd');
+  if (phase === 'matchEnd') showResults(isHost);
   show('skip', phase === 'intro');
   if (state.intro) {
     const humans = players.filter((p) => !p.bot).length, votes = state.intro.skips.length;
@@ -377,7 +419,6 @@ function updateBanner(s) {
     }
   }
   else if (s.ph === 'roundEnd') { main = w ? `${w.name} takes the round` : 'Draw'; color = w?.color ?? '#fff'; if (!w) sub = 'Everyone upgrades'; }
-  else if (s.ph === 'matchEnd') { main = `${w?.name ?? 'Nobody'} wins the match`; color = w?.color ?? '#fff'; sub = `Back to the lobby in ${Math.ceil(s.T)}`; }
   else if (s.sd) sub = 'The pit is rising. Get to high ground!';
   else if (s.ph === 'fight' && !me) sub = 'Watching. You join next round.';
   const key = main + sub;

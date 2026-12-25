@@ -38,6 +38,7 @@ const SOUNDS = {
   boom: () => { noise(0.4, 0.3, 700); tone('sine', 130, 38, 0.38, 0.28); },
   die: () => { noise(0.5, 0.26, 1500); tone('sawtooth', 340, 45, 0.5, 0.14); },
   pit: () => tone('triangle', 110, 420, 0.24, 0.16),
+  roof: () => { tone('triangle', 420, 110, 0.24, 0.16); noise(0.12, 0.12, 3000); },
   hurt: () => { tone('sawtooth', 320, 80, 0.16, 0.14); noise(0.1, 0.16, 2000); },
   bump: () => tone('sine', 240, 900, 0.16, 0.2),
   chain: () => { tone('square', 1900, 1200, 0.05, 0.05); noise(0.05, 0.06, 5000); },

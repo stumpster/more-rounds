@@ -3,9 +3,11 @@ import { createRegistry, loadMods } from '../server/registry.js';
 import { Game } from '../server/game.js';
 import { BTN, newBody, copyBody, stepPlayer, boxHits, TICK } from '../shared/physics.js';
 import { chainLine } from '../shared/slab.js';
-import { normalizeMap, solidsAt, hazardAt, pitAt } from '../shared/world.js';
+import { normalizeMap, solidsAt, hazardAt, pitAt, fansAt } from '../shared/world.js';
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { tension } = await import('../public/music.js');
+import { ROASTS } from '../content/roasts.js';
+import { newTally, buildReport } from '../server/tally.js';
 import { STYLES } from '../public/faces.js';
 import { INTRO_STYLES } from '../public/intro.js';
 import { CAST, EYES, INTROS, MOUTHS } from '../content/cast.js';
@@ -429,7 +431,7 @@ const tests = {
     const lose = () => { run(g, 600, () => { if (g.phase === 'fight') { g.damage(b, 1e6, null, { pierceShield: true }); b.livesLeft = c.livesLeft = 0; g.damage(b, 1e6, null, { pierceShield: true }); g.damage(c, 1e6, null, { pierceShield: true }); g.damage(c, 1e6, null, { pierceShield: true }); } }); };
     lose(); assert.equal(g.phase, 'pick'); assert.equal(a.offers, null); assert.equal(c.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'bot took all three');
     g.pick(b, 0); assert(b.offers?.length === 4); g.pick(b, 0); assert(b.offers); run(g, 60 * 80); assert.equal(b.cards.filter((x) => reg.cards.get(x).rarity !== 'mythic').length, 3, 'timeout fills the rest');
-    const e = new Game(reg, { random }); e.addPlayer('A'); const l = e.addPlayer('B'); e.configure({ toWin: 1 }); e.start(); run(e, 125); e.damage(l, 999); run(e, 115); assert.equal(e.phase, 'matchEnd'); run(e, 290); assert.equal(e.phase, 'matchEnd'); run(e, 15); assert.equal(e.phase, 'lobby', 'back after five seconds');
+    const e = new Game(reg, { random }); e.addPlayer('A'); const l = e.addPlayer('B'); e.configure({ toWin: 1 }); e.start(); run(e, 125); e.damage(l, 999); run(e, 115); assert.equal(e.phase, 'matchEnd'); run(e, 3600); assert.equal(e.phase, 'matchEnd', 'waits for the host'); e.toLobby(); assert.equal(e.phase, 'lobby'); assert.equal(e.state().report, null);
   },
   'card marks: piece, ready combo, ready mythic'() {
     const cat = Object.fromEntries(reg.cards), at = (id, owned) => markFor(id, owned, cat);
@@ -494,6 +496,7 @@ const tests = {
       for (const b of m.barrels) { assert(!s.some((o) => boxHits(b.x, b.y, 20, o)), `${m.id} barrel ${b.x} in a wall`); assert(s.some((o) => Math.abs(b.y + 20 - o.y) < 1 && b.x > o.x && b.x < o.x + o.w), `${m.id} barrel ${b.x} floats`);
         for (const [x, y] of m.spawns) assert(Math.hypot(x - b.x, y - b.y) > 44, `${m.id} barrel ${b.x} on a spawn`); }
       for (const b of m.buttons) { assert(s.some((o) => o.y === b.y && b.x >= o.x && b.x + b.w <= o.x + o.w), `${m.id} button ${b.x} floats`); assert(!s.some((o) => boxHits(b.x + b.w / 2, b.y - 22, 22, o)), `${m.id} button ${b.x} blocked`);
+        assert(!m.barrels.some((o) => boxHits(o.x, o.y, 20, { x: b.x, y: b.y - 12, w: b.w, h: 12 })), `${m.id} button ${b.x} under a barrel`);
         for (const [x, y] of m.spawns) assert(!boxHits(x, b.y - 22 < y ? y : b.y - 22, 22, { x: b.x, y: b.y - 12, w: b.w, h: 12 }) || Math.abs(y - b.y) > 90, `${m.id} button ${b.x} under a spawn`); }
       m.walls.forEach((w, i) => { assert(!s.some((o, j) => j !== wallsFrom + i && o.x < w.x + w.w && o.x + o.w > w.x && o.y < w.y + w.h && o.y + o.h > w.y), `${m.id} wall ${w.x} overlaps`); assert(s.some((o) => o.y === w.y + w.h && o.x <= w.x && o.x + o.w >= w.x + w.w), `${m.id} wall ${w.x} floats`); });
     }
@@ -537,6 +540,69 @@ const tests = {
       g.players.forEach((p, k) => Object.assign(p, newBody(...g.map.spawns[k]), { hp: 400 })); g.phase = 'fight'; g.phaseT = 0; run(g, 500, () => { g.fx = []; });
       assert(!g.badMods, [...g.badMods ?? []].join()); for (const p of g.players) assert(Number.isFinite(p.x + p.y + p.hp));
     }
+  },
+  'wrecking balls: chain, momentum, smashing, rest and pit'() {
+    const yard = (extra = {}, ball = {}) => { const d = duel(); rig(d.g, { hazards: [{ type: 'ball', x: 800, y: 0, length: 500, seconds: 4, ...ball }], ...extra }); d.a.x = 100; d.b.x = 1500; return d; };
+    let d = yard(); const chainAt = () => { const p = d.g.hazardPos(d.g.map.hazards[0]); return { x: (800 + p.x) / 2, y: p.y / 2 }; };
+    for (let i = 0; i < 2; i++) { const c = chainAt(); d.g.spawnBullet(d.a, 0, { x: c.x - 12, y: c.y, gravity: 0 }); run(d.g, 4); } assert.equal(d.g.balls[0].hp, 30); assert(!d.g.balls[0].loose, 'still swinging');
+    run(d.g, 60 - d.g.roundTick); d.g.hurtChains(99, chainAt().x, chainAt().y, 20); const b = d.g.balls[0].loose; assert(b && Math.abs(b.vx) > 300, `keeps its speed: ${b.vx}`); assert(d.g.fx.some((e) => e.k === 'snap'));
+    const from = b.x; run(d.g, 60); assert(Math.abs(b.x - from) > 200); run(d.g, 600, () => assert(b.y < 761 && b.x > 30 && b.x < 1570, `stays in: ${b.x},${b.y}`)); assert.equal(d.g.snapshot().wr[0].length, 3);
+    d = yard(); d.g.releaseBall(0); const l = d.g.balls[0].loose; Object.assign(l, { x: 800, y: 760, vx: 500, vy: 0 }); d.b.x = 950; run(d.g, 30); assert.equal(d.b.hp, 65, 'hit once'); assert(d.b.x > 960);
+    Object.assign(l, { x: d.b.x, y: 760, vx: 0, vy: 0 }); const hp = d.b.hp; run(d.g, 60); assert.equal(d.b.hp, hp, 'harmless at rest');
+    d = yard({ walls: [{ x: 900, y: 640, w: 30, h: 160 }], barrels: [{ x: 1050, y: 780 }] }); d.g.releaseBall(0); Object.assign(d.g.balls[0].loose, { x: 800, y: 760, vx: 700, vy: 0 }); run(d.g, 15); assert.equal(d.g.walls[0], 0); assert(d.g.balls[0].loose.vx > 400, 'goes through'); run(d.g, 40); assert.equal(d.g.barrels.length, 0);
+    d = yard({ solids: [[0, 800, 500, 100]] }); d.g.releaseBall(0); run(d.g, 120); assert(d.g.balls[0].gone); assert.deepEqual(d.g.snapshot().wr, [[0]]); run(d.g, 10);
+    d = yard({ buttons: [{ x: 300, y: 800, does: 'release', target: 0 }] }); d.a.x = 325; run(d.g, 20); assert(d.g.balls[0].loose); d.g.setMap(d.g.map); assert(!d.g.balls[0].loose, 'back next round');
+    assert.throws(() => normalizeMap({ ...flat, solids: [[0, 800, 1600, 100]], buttons: [{ x: 1, y: 800, does: 'release', target: 0 }] }), /button 0/);
+    d = yard({ hazards: [{ type: 'ball', x: 600, y: 0 }, { type: 'ball', x: 1000, y: 0, r: 55 }] }); d.g.releaseBall(0); d.g.releaseBall(1); const [p1, p2] = d.g.balls.map((q) => q.loose);
+    Object.assign(p1, { x: 600, y: 760, vx: 600, vy: 0 }); Object.assign(p2, { x: 800, y: 745, vx: 0, vy: 0 }); run(d.g, 60, () => assert(Math.hypot(p1.x - p2.x, p1.y - p2.y) > 80, 'balls sink into each other')); assert(p2.vx > 150 && p1.vx < p2.vx, `passes it on: ${p1.vx} ${p2.vx}`);
+    const m = reg.maps.get('swingshift'); for (let t = 0; t < 216; t++) for (const h of m.hazards) { const p = hazardAt(h, t); assert(!solidsAt(m, t).some((s) => Math.hypot(p.x - Math.min(s.x + s.w, Math.max(s.x, p.x)), p.y - Math.min(s.y + s.h, Math.max(s.y, p.y))) < h.r), `clips at ${p.x},${p.y}`);
+      for (const o of m.hazards) { const q = hazardAt(o, t); assert(o === h || Math.hypot(p.x - q.x, p.y - q.y) > h.r + o.r, 'balls overlap'); } }
+  },
+  'match tally counts the right things'() {
+    let d = duel(); const shoot = (p, aim) => { p.aim = aim; d.g.shoot(p); p.vx = p.vy = 0; };
+    d.b.x = 640; shoot(d.a, -0.1); run(d.g, 30); shoot(d.a, Math.PI); run(d.g, 60); assert.deepEqual([d.a.tally.fired, d.a.tally.hits, d.a.tally.dealt], [2, 1, 35]);
+    d = duel(); d.b.x = 640; d.g.raiseShield(d.b); d.b.shieldIdle = true; d.b.shieldT = 0.5; d.b.tally.shields = 1; shoot(d.a, -0.1); run(d.g, 60); assert.equal(d.a.tally.returned, 1); assert.equal(d.b.tally.useful, 1); assert.equal(d.b.tally.hits, 0, 'a reflected shot is not aim'); assert.equal(d.a.tally.hits, 0);
+    d = duel(); d.g.damage(d.a, 40, d.a); d.g.damage(d.a, 999, d.a); assert.deepEqual([d.a.tally.selfDamage, d.a.tally.suicides, d.a.tally.deaths, d.a.tally.firstOut], [100, 1, 1, 1]); assert.equal(d.b.tally.firstOut, 0);
+    d = duel(); d.g.setMap(normalizeMap({ ...flat, solids: [[900, 800, 400, 100]] })); d.a.y = 880; run(d.g, 60); assert.equal(d.a.tally.pits, 1);
+    d = duel(); let q = 0; run(d.g, 60, (i) => d.g.queueInput(d.a, ++q, i < 30 ? BTN.LEFT : 0, 0)); assert.equal(d.a.tally.alive, 60); assert.equal(d.a.tally.idle, 30);
+    d = duel(); q = 0; run(d.g, 30, (i) => d.g.queueInput(d.a, ++q, BTN.SHIELD, 0)); assert.deepEqual([d.a.tally.shields, d.a.tally.useful], [1, 0]);
+  },
+  'roasts: everyone gets a different one, and every line reads properly'() {
+    const cast = Array.from({ length: 6 }, (_, i) => ({ id: i + 1, wins: i === 2 ? 5 : 0, tally: { ...newTally(), rounds: 9, shields: 1, useful: 1 } }));
+    let r = buildReport(cast, 3, 9, random); assert.equal(r.length, 6); assert.equal(r[0].id, 3); assert.equal(new Set(r.map((x) => x.title)).size, 6); assert(r.every((x) => x.title && x.line));
+    cast[0].tally = { ...cast[0].tally, pits: 30 }; cast[1].tally = { ...cast[1].tally, fired: 80, hits: 2, dealt: 70 }; r = buildReport(cast, 3, 9, random);
+    assert.equal(r.find((x) => x.id === 1).title, 'Pit Regular'); assert.equal(r.find((x) => x.id === 2).title, 'Danger to Scenery'); assert.equal(r.find((x) => x.id === 2).stats.accuracy, 3); assert.equal(r[0].stats.quickest, null);
+    for (const n of [1, 3]) { const t = { ...newTally(), rounds: n, deaths: n, fired: 20 * n, hits: n, selfHits: n, returned: n, suicides: n, pits: n, roof: n, hazards: n, crushed: n, shields: 6, useful: 0, firstOut: n, quickest: 2, alive: 900, idle: 400, dealt: 5, selfDamage: 70 };
+      for (const o of ROASTS) { assert(Number.isFinite(o.score(t, { rounds: n, players: 3, won: true, averageDealt: 100 })), o.title); for (const l of o.lines) { const text = l(t, { rounds: n, players: 3 }); assert(!/undefined|NaN|Infinity|null/.test(text) && !/\b1 \w+s\b/.test(text.replace('1 pass', '')), text); } } }
+    const g = new Game(reg, { random }); for (let i = 0; i < 4; i++) g.addPlayer(`B${i}`, true); g.configure({ toWin: 2 }); g.start(); let n = 0; while (g.phase !== 'matchEnd') { g.tick(); g.fx = []; assert(++n < 1e5); }
+    const s = g.state().report; assert.equal(s.length, 4); assert.equal(s[0].id, g.lastWinner); JSON.stringify(s); for (const x of s) { assert(x.stats.accuracy === null || (x.stats.accuracy >= 0 && x.stats.accuracy <= 100)); console.log(`     ${x.title}: ${x.line}`); }
+    g.removePlayer(s[1].id); g.removePlayer(s[2].id); g.removePlayer(s[3].id); assert.equal(g.phase, 'matchEnd', 'results stay when others leave');
+  },
+  'wind: bends shots, blows sideways, gusts, and buttons turn it round'() {
+    const wind = (fan, more = {}) => { const d = duel(); rig(d.g, { hazards: [{ type: 'fan', x: 500, y: 0, w: 600, h: 800, ...fan }], ...more }); return d; };
+    const path = (fan) => { const d = wind(fan), s = d.g.spawnBullet(d.a, 0, { x: 480, y: 400, gravity: 0 }); run(d.g, 24); return s; };
+    const calm = path({ blow: [0, 0] }), up = path({ blow: [0, -500] }), tail = path({ blow: [400, 0] }), head = path({ blow: [-400, 0] });
+    assert(Math.abs(calm.y - 400) < 1e-6 && up.y < 330, `lifted to ${up.y}`); assert(tail.x === calm.x && head.x < calm.x - 60, `${head.x} ${calm.x} ${tail.x}`);
+    let d = wind({ blow: [-300, 0] }); run(d.g, 60); assert(d.b.x < 850 && d.b.hp === 100, `blown to ${d.b.x}`); assert.equal(d.a.x, 400, 'only inside it');
+    const m = normalizeMap({ ...flat, solids: [[0, 800, 1600, 100]], hazards: [{ type: 'fan', x: 0, y: 0, w: 100, h: 100, blow: [300, 0], pulse: 6 }] }); const g0 = Array.from({ length: 360 }, (_, t) => fansAt(m, t)[0].blow[0]); assert(Math.max(...g0) === 300 && Math.min(...g0) === 0);
+    // Turning it round, with the client's prediction agreeing throughout.
+    for (const lasts of [undefined, 2]) {
+      d = wind({ blow: [250, 0], lasts }, { buttons: [{ x: 300, y: 800, does: 'wind', target: 0 }] }); d.b.x = 700; const mine = copyBody(d.b); let seq = 0; const at = [];
+      run(d.g, 320, (t) => { if (t === 20) { d.a.x = 325; } if (t === 40) d.a.x = 100; const bits = t % 40 < 8 ? BTN.JUMP : 0; const seen = d.g.turns; d.g.queueInput(d.b, ++seq, bits, 0); stepPlayer(mine, bits, d.b.stats, solidsAt(d.g.map, d.g.roundTick + 1), fansAt(d.g.map, d.g.roundTick + 1, seen)); at.push(d.g.fans[0].blow[0]); });
+      assert.deepEqual(copyBody(d.b), mine); assert(at.includes(-250) && at[10] === 250, 'reversed'); assert.equal(at.at(-1), lasts ? 250 : -250);
+    }
+    d.a.x = 325; run(d.g, 80); assert(d.g.fans[0].blow[0] < 0, 'and again');
+    assert.throws(() => normalizeMap({ ...flat, solids: [[0, 800, 1600, 100]], buttons: [{ x: 1, y: 800, does: 'wind', target: 0 }] }), /button 0/);
+    assert([...reg.maps.values()].filter((o) => o.hazards.some((h) => h.type === 'fan' && h.blow[0])).length >= 3);
+  },
+  'roof: hurts, throws you down, and a shield blocks the damage'() {
+    const jump = (set, shield) => { const d = duel(); Object.assign(d.a, { y: 200, vy: -900, ...set }); let seq = 0, low = 999, down = 0; const mine = copyBody(d.a);
+      run(d.g, 25, () => { if (shield) d.a.shieldT = 0.2; d.g.queueInput(d.a, ++seq, 0, 0); stepPlayer(mine, 0, d.a.stats, d.g.map.solids); low = Math.min(low, d.a.y); down = Math.max(down, d.a.vy); }); assert.deepEqual(copyBody(d.a), mine, 'predicted'); return { ...d, low, down }; };
+    let d = jump({}); assert.equal(d.low, d.a.stats.size); assert.equal(d.a.hp, 80); assert.equal(d.a.tally.roof, 1); assert(d.down >= 750 && d.g.fx.some((e) => e.k === 'roof'));
+    d = jump({}, true); assert.equal(d.a.hp, 100, 'shielded'); assert(d.down >= 750, 'still pushed');
+    d = jump({ y: 500, vy: 0, pushT: 1.5, pushX: 0, pushY: -900, floatT: 2 }); run(d.g, 60); assert.equal(d.a.tally.roof, 1, 'a rocket cannot pin you there'); assert(d.a.y > 300);
+    d = duel(); Object.assign(d.a, { y: 90 }); d.g.teleport(d.a, -Math.PI / 2, 300); assert(d.a.y >= d.a.stats.size, 'blink stops short of it');
+    d = duel(); const s = d.g.spawnBullet(d.a, -Math.PI / 2); run(d.g, 60); assert(!s.dead && s.y < 300, 'shots may leave the screen');
   },
   'hazards: saw and spikes hurt, bumper only bounces, shield blocks damage, fan lifts'() {
     let d = duel(); rig(d.g, { hazards: [{ type: 'saw', x: 380, y: 800 }] }); run(d.g, 2); assert.equal(d.a.hp, 70); assert(d.a.vx > 0);

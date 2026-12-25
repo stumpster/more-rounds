@@ -9,6 +9,8 @@
 // barrels  { x, y }                                    explode when shot, blasted or dropped far
 // buttons  { x, y, does, ... }                         y is the floor it sits on; `does` is one of
 //   'move' target: a mover with mode 'triggered'        'drop' target: a hanging platform
+//   'wind' target: a fan, or a list of them             reverses it; `lasts` on the fan makes that temporary
+//   'release' target: a hazard of type 'ball'
 //   'barrels' at: [x, ...] falls from the sky           'cannon' from: [x, y], to: [x, y]
 // hazards  { type: 'saw' | 'ball' | 'bumper' | 'spikes' | 'fan', ... }
 
@@ -42,7 +44,8 @@ export default function (api) {
     movers: [{ x: 680, y: 720, w: 240, h: 24, to: [680, 550], seconds: 5 }],
     hanging: [{ x: 730, y: 390, w: 140, h: 24 }],
     barrels: flip([{ x: 540, y: 680 }]),
-    buttons: flip([{ x: 160, y: 420, does: 'cannon', from: [110, 505], to: [1200, 535] }]),
+    hazards: [{ type: 'fan', x: 570, y: 420, w: 460, h: 300, blow: [250, 0] }],
+    buttons: [...flip([{ x: 160, y: 420, does: 'cannon', from: [110, 505], to: [1200, 535] }]), ...[336, 1208].map((x) => ({ x, y: 560, does: 'wind', target: 0 }))],
     spawns: pairs([[200, 660], [420, 520], [730, 680]]) });
 
   api.map({ id: 'chimneys', name: 'Chimneys', hue: 24,
@@ -58,6 +61,7 @@ export default function (api) {
     movers: flip([{ x: 380, y: 380, w: 170, h: 30, to: [550, 380], seconds: 5 }]),
     hanging: [{ x: 620, y: 760, w: 360, h: 30, chainHp: 135 }],
     barrels: flip([{ x: 506, y: 620 }]),
+    hazards: [{ type: 'fan', x: 330, y: 220, w: 940, h: 270, blow: [300, 0], pulse: 6 }],
     buttons: [{ x: 772, y: 520, does: 'drop', target: 0 }],
     spawns: pairs([[170, 700], [440, 600], [700, 720]]) });
 
@@ -90,9 +94,9 @@ export default function (api) {
   api.map({ id: 'windworks', name: 'Windworks', hue: 190,
     solids: [[560, 760, 480, 140], ...mirror([[50, 650, 260, 30], [110, 440, 180, 24]])],
     movers: [{ x: 700, y: 590, w: 200, h: 24, to: [700, 330], seconds: 6 }],
-    hazards: flip([{ type: 'fan', x: 325, y: 300, w: 220, h: 600, blow: [0, -560] }, { type: 'bumper', x: 435, y: 380, r: 30 }]),
-    walls: [{ x: 785, y: 660, w: 30, h: 100 }], barrels: flip([{ x: 710, y: 740 }]),
-    buttons: flip([{ x: 114, y: 440, does: 'cannon', from: [800, 40], to: [1420, 630] }]),
+    hazards: flip([{ type: 'fan', x: 325, y: 300, w: 220, h: 600, blow: [0, -560], lasts: 4 }, { type: 'bumper', x: 435, y: 380, r: 30 }]),
+    walls: [{ x: 785, y: 660, w: 30, h: 100 }], barrels: flip([{ x: 745, y: 740 }]),
+    buttons: flip([{ x: 114, y: 440, does: 'cannon', from: [800, 40], to: [1420, 630] }]).concat({ x: 880, y: 760, does: 'wind', target: [0, 1] }),
     spawns: pairs([[150, 610], [620, 720], [200, 400]]) });
 
   api.map({ id: 'pinball', name: 'Pinball', hue: 310,
@@ -107,7 +111,7 @@ export default function (api) {
   api.map({ id: 'foundry', name: 'The Foundry', hue: 8,
     solids: [[150, 840, 1300, 60], ...mirror([[110, 690, 250, 24], [60, 520, 150, 24]])],
     hanging: [...flip([{ x: 420, y: 570, w: 200, h: 24, chainHp: 70 }]), { x: 700, y: 450, w: 200, h: 24 }],
-    hazards: [{ type: 'spikes', x: 480, y: 822, w: 640 }],
+    hazards: [{ type: 'spikes', x: 480, y: 822, w: 640 }, { type: 'fan', x: 480, y: 610, w: 640, h: 215, blow: [-260, 0], pulse: 7 }],
     barrels: flip([{ x: 440, y: 820 }]),
     buttons: [{ x: 90, y: 520, does: 'drop', target: 2 }, { x: 1454, y: 520, does: 'drop', target: 2 }],
     spawns: pairs([[200, 650], [520, 530], [750, 410]]) });
@@ -132,4 +136,14 @@ export default function (api) {
     movers: flip([{ x: 460, y: 776, w: 110, h: 24, to: [460, 520], mode: 'triggered' }]),
     buttons: [...flip([{ x: 380, y: 800, does: 'move', target: 0 }]), ...flip([{ x: 270, y: 450, does: 'cannon', from: [60, 470], to: [1300, 610] }])],
     spawns: pairs([[200, 760], [220, 600], [680, 520]]) });
+
+  // Three wrecking balls in step. Shoot a chain, or stand on a button, and one comes loose.
+  api.map({ id: 'swingshift', name: 'Swing Shift', hue: 28,
+    solids: [[600, 800, 400, 100], [700, 520, 200, 24], ...mirror([[80, 760, 420, 140], [170, 430, 160, 24], [420, 600, 150, 24]])],
+    walls: [...flip([{ x: 380, y: 660, w: 30, h: 100 }]), ...flip([{ x: 690, y: 700, w: 30, h: 100 }])],
+    barrels: [{ x: 800, y: 780 }],
+    hazards: [{ type: 'ball', x: 800, y: -60, r: 55, length: 500, swing: 0.65, seconds: 3.6, damage: 25, looseDamage: 45, chainHp: 140 },
+      ...flip([{ type: 'ball', x: 250, y: -60, length: 400, swing: 0.5, seconds: 3.6 }])],
+    buttons: [{ x: 480, y: 600, does: 'release', target: 0 }, { x: 1064, y: 600, does: 'release', target: 0 }],
+    spawns: pairs([[160, 720], [310, 720], [445, 560]]) });
 }

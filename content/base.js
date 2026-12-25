@@ -40,11 +40,11 @@ export const RULES = {
   introSeconds: 2.3,      // per player, before round 1; 0 turns the intro off
   countdownSeconds: 2,
   roundEndSeconds: 1.8,
-  matchEndSeconds: 5,     // winner screen, then back to the lobby
   suddenDeathAfter: 60,   // seconds; then the pit rises and swallows the level
   friendlyFire: 1,        // 1 = your own bullets can hit you once they have left you
   maxShieldBounces: 2,    // a shot that has bounced off this many shields is destroyed by the next
   pitDamage: 20,
+  roofDamage: 20,         // for touching the top of the screen
   barrelDamage: 45,       // at the centre of the blast; hurts everyone, whoever set it off
   cannonDamage: 22,       // per shot from a button's cannon
   crushDamage: 40,        // pinned by a moving or falling platform

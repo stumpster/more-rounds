@@ -60,6 +60,29 @@ export function solidsAt(map, tick, broke = [], smashed = [], pressed = []) {
   return out;
 }
 
+const CALM = 0.3, TURN = 0.6;   // seconds after a button press until the wind starts to change, and how long it takes
+/**
+ * How hard fan `f` blows at `tick`: 1 is full, 0 still, -1 reversed.
+ * `turn` is null or { at, from, to }: a button was pressed at tick `at`. With
+ * `f.lasts` the wind goes back to normal that many seconds later.
+ */
+export function windAt(f, tick, turn) {
+  let k = 1;
+  if (turn) {
+    const u = (tick - turn.at) * TICK - CALM, ramp = (v) => Math.min(1, Math.max(0, v / TURN));
+    k = turn.from + (turn.to - turn.from) * ramp(u);
+    if (f.lasts) k += (1 - turn.to) * ramp(u - f.lasts);
+  }
+  if (f.pulse) k *= Math.min(1, Math.max(0, 0.5 + 1.8 * Math.sin(TAU * (tick * TICK / f.pulse + f.phase))));
+  return k;
+}
+/** The map's fans with the wind they have at `tick`. `turns` has one entry per hazard. */
+export const fansAt = (map, tick, turns = []) => map.hazards.flatMap((f, i) => {
+  if (f.type !== 'fan') return [];
+  const k = windAt(f, tick, turns[i]);
+  return [{ x: f.x, y: f.y, w: f.w, h: f.h, blow: [f.blow[0] * k, f.blow[1] * k] }];
+});
+
 const RUBBLE = { x: 0, y: 1e5, w: 1, h: 1, gone: true };   // keeps a broken wall's index
 const RISE = 20, HIGHEST = 120;   // px per second, and the y where it stops
 /** Surface of the pit. It starts to climb once the round has lasted `after` seconds. */
@@ -72,6 +95,7 @@ export function carry(point, from, to) {
   return toWorld(to, toLocal(from, point.x, point.y));
 }
 
+/** Where a hazard is on its fixed path. A ball leaves that path when its chain breaks; the server moves it from then on. */
 export function hazardAt(h, tick) {
   if (h.type === 'ball') {
     const a = h.swing * Math.cos(TAU * (tick * TICK / h.seconds + h.phase));
@@ -82,7 +106,7 @@ export function hazardAt(h, tick) {
 
 const HAZARDS = {
   saw: { r: 28, damage: 30, knock: 620 },
-  ball: { r: 40, damage: 20, knock: 950, length: 400, swing: 0.9 },
+  ball: { r: 40, damage: 20, knock: 950, length: 400, swing: 0.9, chainHp: 100, looseDamage: 35 },
   bumper: { r: 34, damage: 0, knock: 950 },
   spikes: { h: 18, damage: 25, knock: 760 },
   fan: { blow: [0, -550] },
@@ -140,6 +164,13 @@ export function normalizeMap(m) {
     } else if (v.does === 'drop') {
       if (!hanging[v.target]) bad('needs "target": the index of a hanging platform');
       v.cooldown = 9999;   // it can only fall once
+    } else if (v.does === 'wind') {
+      v.target = [v.target].flat();
+      if (!v.target.length || v.target.some((t) => hazards[t]?.type !== 'fan')) bad('needs "target": the index of a hazard of type "fan", or a list of them');
+      if (o.cooldown === undefined) v.cooldown = 2 + Math.max(...v.target.map((t) => hazards[t].lasts ?? 0));
+    } else if (v.does === 'release') {
+      if (hazards[v.target]?.type !== 'ball') bad('needs "target": the index of a hazard of type "ball"');
+      v.cooldown = 9999;
     } else if (v.does === 'barrels') {
       if (!v.at?.length || !v.at.every(Number.isFinite)) bad('needs "at": a list of x positions');
     } else if (v.does === 'cannon') {
