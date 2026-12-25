@@ -7,7 +7,8 @@ import { normalizeMap, solidsAt, hazardAt, pitAt } from '../shared/world.js';
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { tension } = await import('../public/music.js');
 import { STYLES } from '../public/faces.js';
-import { CAST, EYES, MOUTHS } from '../content/cast.js';
+import { INTRO_STYLES } from '../public/intro.js';
+import { CAST, EYES, INTROS, MOUTHS } from '../content/cast.js';
 import { markFor } from '../public/marks.js';
 import { fileURLToPath } from 'node:url';
 
@@ -449,10 +450,10 @@ const tests = {
     }
   },
   'faces are varied and drawable; intro runs once and can be skipped'() {
-    assert.deepEqual([EYES, MOUTHS], [STYLES.eyes, STYLES.mouths]); assert.equal(new Set(CAST.map((c) => c[0])).size, CAST.length);
+    assert.deepEqual([EYES, MOUTHS, INTROS], [STYLES.eyes, STYLES.mouths, INTRO_STYLES]); assert.equal(new Set(CAST.map((c) => c[0])).size, CAST.length);
     const g = new Game(reg, { random }); g.rules.introSeconds = 2; for (let i = 0; i < 6; i++) g.addPlayer(`P${i}`, i > 1);
     assert.equal(new Set(g.players.map((p) => p.face.eyes)).size, 6); assert.equal(new Set(g.players.map((p) => p.face.mouth)).size, 6);
-    g.start(); assert.equal(g.phase, 'intro'); assert.equal(new Set(g.state().intro.cards.map((c) => c.nick)).size, 6);
+    g.start(); assert.equal(g.phase, 'intro'); for (const k of ['nick', 'style']) assert.equal(new Set(g.state().intro.cards.map((c) => c[k])).size, 6);
     const y = g.players[2].y; run(g, 700); assert.equal(g.phase, 'intro'); assert.equal(g.players[2].y, y, 'nobody moves'); run(g, 25); assert.equal(g.phase, 'countdown');
     g.startRound(); assert.equal(g.phase, 'countdown', 'only before round 1');
     g.toLobby(); g.start(); const [a, b] = g.players; g.skipIntro(a); g.skipIntro(a); assert.equal(g.phase, 'intro'); g.skipIntro(b); assert.equal(g.phase, 'countdown'); assert.equal(g.state().intro, null);
@@ -497,6 +498,45 @@ const tests = {
       m.walls.forEach((w, i) => { assert(!s.some((o, j) => j !== wallsFrom + i && o.x < w.x + w.w && o.x + o.w > w.x && o.y < w.y + w.h && o.y + o.h > w.y), `${m.id} wall ${w.x} overlaps`); assert(s.some((o) => o.y === w.y + w.h && o.x <= w.x && o.x + o.w >= w.x + w.w), `${m.id} wall ${w.x} floats`); });
     }
     for (const m of ['courtyard', 'steps', 'tower', 'windworks', 'vault']) assert(reg.maps.get(m).buttons.length, m);
+  },
+  'impact cards: rockets, harpoon, helium and barrels'() {
+    const hit = (cards, x = 700) => { const d = duel(cards); d.b.x = x; d.g.spawnBullet(d.a, 0, { gravity: 0 }); while (d.b.hp === d.b.stats.maxHp) d.g.tick(); return d; };
+    let d = hit([]); run(d.g, 45); const plain = d.b.x;
+    d = hit(['booster-shot']); assert(d.g.zones.some((z) => z.type === 'thruster')); run(d.g, 45); assert(d.b.x > plain + 250, `${plain} -> ${d.b.x}`); run(d.g, 30); assert.equal(d.b.pushT, 0); assert(!d.g.zones.length);
+    d = hit(['harpoon']); run(d.g, 30); assert(d.b.x < 600, `dragged to ${d.b.x}`);
+    d = hit(['booster-shot', 'harpoon']); run(d.g, 40); const far = d.b.x; run(d.g, 40); assert(far > 900 && d.b.x < far - 200, `${far} then ${d.b.x}`);
+    d = hit(['helium-rounds']); run(d.g, 70); assert(d.b.y < 640, `floats to ${d.b.y}`); run(d.g, 120); assert(d.b.y > 770, 'and lands');
+    d = hit(full('splat'), 1300); run(d.g, 60); assert(d.b.hp < 100 - d.a.stats.damage - 25, `splat ${d.b.hp}`);
+    d = duel(['booster-shot']); rig(d.g, { barrels: [{ x: 600, y: 780 }] }); d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 45); assert.equal(d.g.barrels.length, 0); assert(d.b.hp < 100, 'barrel flew into them'); assert.equal(d.a.hp, 100);
+    // Being pushed, floating and sliding are all predicted exactly by the client.
+    d = duel(); Object.assign(d.b, { pushT: 0.5, pushX: 500, pushY: -300, floatT: 1, iceT: 2 }); const mine = copyBody(d.b); let seq = 0;
+    run(d.g, 150, (i) => { const bits = i % 50 < 25 ? BTN.LEFT : BTN.RIGHT; d.g.queueInput(d.b, ++seq, bits, 0); stepPlayer(mine, bits, d.b.stats, d.g.map.solids); }); assert.deepEqual(copyBody(d.b), mine);
+  },
+  'impact cards: ice, tar, fire, springs, bombs, demolition'() {
+    const lay = (cards, at = 1000) => { const d = duel(cards); const s = d.g.spawnBullet(d.a, Math.PI / 2, { x: at, y: 700, gravity: 0 }); d.b.x = 1300; run(d.g, 8); assert(s.dead); d.b.x = at; d.b.y = 778; run(d.g, 5); return d; };   // idle players settle on tick 12
+    const stop = (d, p) => { p.vx = 400; const x = p.x; run(d.g, 40); return Math.abs(p.x - x); };
+    let d = lay(['black-ice']); assert.equal(d.g.zones[0].type, 'ice'); const slid = stop(d, d.b); assert(slid > 90, `slid ${slid}`); d = duel(); assert(stop(d, d.b) < 40); d = lay(['black-ice']); d.a.x = 1000; run(d.g, 2); assert(stop(d, d.a) < 40, 'owner keeps their footing');
+    d = lay(['tar-rounds']); assert(d.b.slowT > 0 && d.b.slowAmt === 0.55); run(d.g, 400); assert.equal(d.g.zones.length, 0, 'wears off');
+    d = lay(['scorched-earth']); run(d.g, 60); assert(d.b.hp < 88 && d.b.hp > 78, `burnt to ${d.b.hp}`); assert.equal(d.a.hp, 100);
+    d = lay(full('inferno')); run(d.g, 60); assert(d.b.hp < 72, `inferno ${d.b.hp}`); assert.equal(d.g.zones.length, 1);
+    d = lay(full('ice-rink')); let froze = false; run(d.g, 80, () => { froze ||= d.b.frozenT > 0; }); assert(froze, 'rink freezes');
+    d = lay(['spring-rounds']); assert(d.b.vy < -900, `sprung ${d.b.vy}`); d = lay(['spring-rounds']); d.a.x = 1000; d.a.y = 778; run(d.g, 2); assert(d.a.vy < -900, 'owner too');
+    d = duel(['sticky-bombs']); d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 40); const hp = d.b.hp; assert(hp < 100 && d.g.zones[0].type === 'sticky'); d.b.x += 200; run(d.g, 60); assert(d.b.hp < hp - 10, 'follows its victim');
+    d = duel(['demolition']); rig(d.g, { walls: [{ x: 600, y: 640, w: 30, h: 160 }] }); d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 20); assert.equal(d.g.walls[0], 0, 'one shot'); 
+    // Patches: only on top of things, renewed not stacked, capped, and carried by moving ground.
+    d = duel(['black-ice']); rig(d.g, { solids: [[0, 800, 1600, 100], [600, 600, 40, 200]], movers: [{ x: 700, y: 500, w: 200, h: 24, to: [1000, 500], seconds: 4 }] }); const drop = (x, y = 300) => d.g.spawnBullet(d.a, Math.PI / 2, { x, y, gravity: 0 });
+    d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 20); assert.equal(d.g.zones.length, 0, 'not on the side of a wall'); drop(300); run(d.g, 40); drop(320); run(d.g, 40); assert.equal(d.g.zones.length, 1);
+    d = duel(['black-ice']); rig(d.g, { movers: [{ x: 700, y: 500, w: 300, h: 24, to: [1000, 500], seconds: 4 }] }); d.g.spawnBullet(d.a, Math.PI / 2, { x: 850, y: 400, gravity: 0 }); run(d.g, 10); const z = d.g.zones[0], off = z.x - d.g.solids[1].x; run(d.g, 60); assert(Math.abs(z.x - d.g.solids[1].x - off) < 0.5 && z.on === 1);
+    d = duel(['black-ice']); for (let i = 0; i < 9; i++) d.g.spawnBullet(d.a, Math.PI / 2, { x: 100 + i * 160, y: 700, gravity: 0 }); run(d.g, 10); assert.equal(d.g.zones.length, 6);
+  },
+  'every upgrade survives a bot match without errors'() {
+    const ids = [...reg.cards.values()].filter((c) => c.rarity !== 'mythic').map((c) => c.id); const maps = [...reg.maps.values()];
+    for (let i = 0; i < ids.length; i += 4) {
+      const g = new Game(reg, { random }); for (let k = 0; k < 4; k++) g.addPlayer(`B${k}`, true); g.start();
+      g.players.forEach((p, k) => { p.cards = [...new Set([...full(ids[(i + k) % ids.length]), 'rubber-rounds'])]; g.rebuildStats(p); }); g.startRound(); g.setMap(maps[(i / 4) % maps.length]);
+      g.players.forEach((p, k) => Object.assign(p, newBody(...g.map.spawns[k]), { hp: 400 })); g.phase = 'fight'; g.phaseT = 0; run(g, 500, () => { g.fx = []; });
+      assert(!g.badMods, [...g.badMods ?? []].join()); for (const p of g.players) assert(Number.isFinite(p.x + p.y + p.hp));
+    }
   },
   'hazards: saw and spikes hurt, bumper only bounces, shield blocks damage, fan lifts'() {
     let d = duel(); rig(d.g, { hazards: [{ type: 'saw', x: 380, y: 800 }] }); run(d.g, 2); assert.equal(d.a.hp, 70); assert(d.a.vx > 0);

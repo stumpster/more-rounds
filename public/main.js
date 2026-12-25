@@ -1,7 +1,7 @@
 import { TICK, BTN, newBody, copyBody, stepPlayer } from '/shared/physics.js';
 import { solidsAt, carry, pitAt } from '/shared/world.js';
 import { drawBlob } from './faces.js';
-import { introAt } from './intro.js';
+import { introAt, warmUp } from './intro.js';
 import { draw, drawTitles, effect, clearEffects, screenToWorld } from './render.js';
 import { play, unlock, toggleMute, muted } from './audio.js';
 import { markFor } from './marks.js';
@@ -62,6 +62,7 @@ function receive(m) {
   else if (m.t === 'joined') {
     myId = m.id; catalog = m.catalog;
     setPlaying(true);
+    setTimeout(warmUp, 300);
     $('roomCode').textContent = m.room;
     history.replaceState(null, '', `?room=${m.room}`);
     show('menu', false);

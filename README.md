@@ -51,6 +51,8 @@ export default function (api) {
 
 A card with `requires` is a combo by default, which makes it likely to show up once unlocked. List an id twice to require two copies. The built-in combos are in `content/combos.js`.
 
+`content/parts.js` has helpers for common effects: `thrust` (push a player along), `layPatch` (coat the ground), `stickBomb` and `layMine`. `content/impact.js` shows them in use.
+
 A `mythic` card is never offered. A player gets it for free as soon as they own everything in its `requires`. The built-in ones each need two combos and are in `content/mythics.js`.
 
 ### Moving map parts
@@ -102,6 +104,7 @@ All stats and rules are listed in `content/base.js`.
 | `onBulletTick` | `player`, `bullet`, `dt` |
 | `onBounce`, `onLand` (final impact with terrain) | `player`, `bullet` |
 | `onHit` | `player`, `victim`, `bullet`, `damage` |
+| `onHitBarrel` | `player`, `bullet`, `barrel` |
 | `onReflect` | `player`, `bullet`, `attacker` |
 | `onHurt` | `player`, `attacker`, `damage` |
 | `onBlast` | `player`, `x`, `y`, `radius`, `damage` |

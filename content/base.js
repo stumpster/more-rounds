@@ -22,8 +22,9 @@ export const BASE_STATS = {
   poison: 0,         // extra damage dealt over 3s, as a fraction of the hit
   poisonLeech: 0,    // fraction of poison damage returned as health
   slow: 0,           // 0..0.8
+  demolition: 1,     // damage multiplier against walls and chains
   // shield
-  shieldTime: 0.3, shieldCooldown: 4, shieldRadius: 28,   // radius is beyond the body
+  shieldTime: 0.2, shieldCooldown: 4, shieldRadius: 28,   // radius is beyond the body
   shieldBreak: 0,    // seconds of flight after which shots break shields, 0 = never
   autoParry: 0,      // seconds between automatic reflects, 0 = never
   poise: 0,          // resistance to knockback
