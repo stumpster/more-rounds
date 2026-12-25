@@ -29,7 +29,7 @@ export default function (api) {
   card({ id: 'bloodhound', name: 'Bloodhound', desc: 'Shots bend toward the nearest enemy.', rarity: 'rare',
     stats: ['+Homing bullets', '-20% damage', '-25% bullet speed'],
     apply(s) { s.homing += 2.6; s.damage *= 0.8; s.bulletSpeed *= 0.75; } });
-  card({ id: 'powder-keg', name: 'Powder Keg', desc: 'Shots explode on impact.', rarity: 'uncommon',
+  card({ id: 'powder-keg', name: 'Powder Keg', desc: 'Shots explode on impact. The harder the shot hits, the bigger the blast.', rarity: 'uncommon',
     stats: ['+Explosive bullets', '-Slower fire rate'],
     apply(s) { s.explosion += s.explosion ? 40 : 95; s.fireCooldown *= 1.4; } });
   card({ id: 'long-haul', name: 'Long Haul', desc: 'The farther it flies, the harder it lands.',

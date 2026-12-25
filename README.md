@@ -1,6 +1,6 @@
 # more-rounds
 
-A moddable multiplayer platform fighter inspired by ROUNDS. Everyone starts with a basic arcing shot and a short shield that sends shots back. The last one standing wins the round; every loser picks an upgrade. First to 5 rounds wins.
+A moddable multiplayer platform fighter inspired by ROUNDS. Everyone starts with a basic arcing shot and a short shield that sends shots back. The last one standing wins the round; every loser picks an upgrade. First to 5 rounds wins. After 60 seconds the pit rises and swallows the level.
 
 ## Play
 
@@ -22,7 +22,8 @@ Open http://localhost:3000, create a room, and share the invite link. Rooms hold
 | S | Fall faster |
 | Left click | Shoot |
 | Right click | Shield. Also blocks the pit's damage if it is up when you hit the bottom |
-| M | Mute |
+| M | Mute everything |
+| N | Music on or off |
 
 ## Mods
 
@@ -32,7 +33,7 @@ Put a `.js` file in `mods/` and restart the server. Only the host needs it. Mods
 export default function (api) {
   api.card({
     id: 'mymod:railgun', name: 'Railgun', desc: 'No arc at all.',
-    rarity: 'rare',                       // common, uncommon, rare, combo
+    rarity: 'rare',                       // common, uncommon, rare, combo, mythic
     requires: ['flat-shot'],              // optional: only offered to players who own these
     unique: true,                         // optional: one per player
     stats: ['+Perfectly flat shots', '-Slow reload'],   // display text
@@ -50,9 +51,11 @@ export default function (api) {
 
 A card with `requires` is a combo by default, which makes it likely to show up once unlocked. List an id twice to require two copies. The built-in combos are in `content/combos.js`.
 
+A `mythic` card is never offered. A player gets it for free as soon as they own everything in its `requires`. The built-in ones each need two combos and are in `content/mythics.js`.
+
 ### Moving map parts
 
-`api.map` also takes `movers`, `hanging` and `hazards`. Only `solids` and `spawns` are required.
+`api.map` also takes `movers`, `hanging` and `hazards`. Only `spawns` and either `solids` or `hanging` are required.
 
 ```js
 movers: [
@@ -60,6 +63,7 @@ movers: [
   { x: 540, y: 796, w: 120, h: 70, to: [540, 700], seconds: 3, mode: 'piston' }, // slams out, launches or shoves
 ],
 hanging: [{ x: 660, y: 500, w: 280, h: 24, chainHp: 100 }],   // swings from the last chain, then falls
+// add `on: 0` to hang a platform from hanging[0] instead of the ceiling; it swings and falls with it
 hazards: [
   { type: 'saw', x: 200, y: 780, to: [560, 780], seconds: 5 },
   { type: 'ball', x: 800, y: -50, length: 500, swing: 0.95, seconds: 4 },   // x, y is the pivot
@@ -85,11 +89,13 @@ All stats and rules are listed in `content/base.js`.
 | `onHit` | `player`, `victim`, `bullet`, `damage` |
 | `onReflect` | `player`, `bullet`, `attacker` |
 | `onHurt` | `player`, `attacker`, `damage` |
+| `onBlast` | `player`, `x`, `y`, `radius`, `damage` |
+| `onSlam` (Ground Pound) | `player` |
 | `onRevive` | `player`, `attacker` |
 | `onDeath` | `player`, `attacker` |
 | `onKill` | `player`, `victim` |
 
-Useful `game` methods: `damage`, `heal`, `blast`, `spawnBullet`, `teleport`, `swap`. In bullet hooks `player` can be undefined if the owner has left.
+Useful `game` methods: `damage`, `heal`, `blast`, `spawnBullet`, `teleport`, `swap`, `freeze`, `blastRadius(bullet)`, and `addZone` for things that stay in the world, like mines. `player.mem` is scratch space for cards, wiped every round. In bullet hooks `player` can be undefined if the owner has left.
 
 ## Code
 

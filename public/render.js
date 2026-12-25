@@ -6,7 +6,7 @@ const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const view = { s: 1, x: 0, y: 0 };
-let particles = [], rings = [], texts = [], shake = 0;
+let beams = [], particles = [], rings = [], texts = [], shake = 0;
 const flash = new Map();       // player id -> seconds of white flash left
 const TAU = Math.PI * 2;
 
@@ -44,7 +44,7 @@ export function effect(e, player) {
     case 'reflect': burst(e.x, e.y, '#fff', 12, 420, { size: 4, life: 0.3 }); rings.push({ x: e.x, y: e.y, r: 50, t: 0.25, life: 0.25, color: '#fff' }); kick(4); break;
     case 'boom': burst(e.x, e.y, '#ffb35c', 26, e.r * 4, { size: 8, life: 0.4 }); rings.push({ x: e.x, y: e.y, r: e.r, t: 0.3, life: 0.3, color: '#ffd9a0', fill: true }); kick(8); break;
     case 'die': burst(e.x, e.y, c, 60, 620, { size: 9, life: 0.9 }); rings.push({ x: e.x, y: e.y, r: 160, t: 0.4, life: 0.4, color: c }); kick(18); break;
-    case 'pit': burst(e.x, WORLD.h, '#ff6a5e', 24, 700, { angle: -Math.PI / 2, spread: 0.5 }); kick(6); break;
+    case 'pit': burst(e.x, e.y ?? WORLD.h, '#ff6a5e', 24, 700, { angle: -Math.PI / 2, spread: 0.5 }); kick(6); break;
     case 'hurt':
       burst(e.x, e.y, c, 18, 420); flash.set(e.i, 0.12); kick(8);
       texts.push({ x: e.x, y: e.y - 30, text: e.d, t: 0.8, color: '#ffb0a8' });
@@ -53,12 +53,15 @@ export function effect(e, player) {
     case 'chain': burst(e.x, e.y, '#ffe9b8', 8, 260, { size: 3, life: 0.25 }); break;
     case 'snap': for (let f = 0; f <= 1; f += 0.05) burst(e.x + (e.x2 - e.x) * f, e.y + (e.y2 - e.y) * f, '#c9d3d6', 1, 200, { size: 5, life: 0.8 }); kick(4); break;
     case 'slam': burst(e.x, e.y, '#d8cfc4', 20, Math.min(420, e.d * 0.6), { angle: -Math.PI / 2, spread: 1.4, life: 0.5 }); kick(Math.min(14, e.d / 60)); break;
+    case 'freeze': burst(e.x, e.y, '#c8f1ff', 26, 300, { size: 5, life: 0.6 }); kick(6); break;
+    case 'beam': beams.push({ x: e.x, r: e.r, t: 0.35 }); kick(12); break;
+    case 'mythic': kick(12); break;
     case 'heal': burst(e.x, e.y, '#b6e04b', 10, 160, { life: 0.5, size: 4 }); break;
     case 'revive': rings.push({ x: e.x, y: e.y, r: 120, t: 0.5, life: 0.5, color: '#ffd23f' }); burst(e.x, e.y, '#ffd23f', 30, 400); break;
     case 'blink': burst(e.x, e.y, c, 18, 200, { life: 0.35 }); break;
   }
 }
-export function clearEffects() { particles = []; rings = []; texts = []; flash.clear(); }
+export function clearEffects() { beams = []; particles = []; rings = []; texts = []; flash.clear(); }
 
 const circle = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); };
 
@@ -67,6 +70,11 @@ function drawPlayer(p, info, isMe) {
   const stretch = Math.max(-0.16, Math.min(0.2, Math.abs(p.vy) / 4200 - Math.abs(p.vx) / 7000));
   ctx.save();
   ctx.translate(p.x, p.y);
+  if (p.fx & 8) {   // burning as a sun
+    const g = ctx.createRadialGradient(0, 0, r, 0, 0, 165);
+    g.addColorStop(0, '#fff3b0'); g.addColorStop(0.35, '#ffb03ab0'); g.addColorStop(1, '#ff6a1f00');
+    ctx.fillStyle = g; circle(0, 0, 165); ctx.fill();
+  }
 
   // feet
   const stride = Math.abs(p.vy) < 40 ? Math.sin(p.x / 14) * Math.min(1, Math.abs(p.vx) / 200) : 0.6;
@@ -97,6 +105,10 @@ function drawPlayer(p, info, isMe) {
   ctx.beginPath(); ctx.roundRect(r * 0.75, -gun / 2, r * 0.5 + 12, gun, 2); ctx.fill();
   ctx.rotate(-p.a);
 
+  if (p.fx & 4) {
+    ctx.fillStyle = '#bfeeffb0'; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(-r * 1.2, -r * 1.2, r * 2.4, r * 2.4, 6); ctx.fill(); ctx.stroke();
+  }
   if (p.s) {
     const R = r + info.stats.shieldRadius;
     ctx.fillStyle = '#ffffff2e'; circle(0, 0, R); ctx.fill();
@@ -171,13 +183,12 @@ function drawWorld({ map, solids, time = 0, chains = [] }, hue) {
   }
 
   map.hanging.forEach((h, i) => {
-    const slab = solids[map.solids.length + map.movers.length + i];
     h.chains.forEach((_, c) => {
       const f = (chains[i]?.[c] ?? h.chainHp) / h.chainHp;
       if (f <= 0) return;
       ctx.strokeStyle = f > 0.6 ? '#c9d3d6' : '#ff9a6b';
       ctx.lineWidth = 3;
-      const l = chainLine(h, c, slab), dx = l.ax - l.bx, dy = l.ay - l.by, len = Math.hypot(dx, dy);
+      const l = chainLine(map, i, c, solids), dx = l.ax - l.bx, dy = l.ay - l.by, len = Math.hypot(dx, dy);
       const angle = Math.atan2(dy, dx) + Math.PI / 2;
       for (let d = 9, n = 0; d < len + 9; d += 18, n++) {
         ctx.beginPath(); ctx.ellipse(l.bx + dx / len * d, l.by + dy / len * d, n % 2 ? 2 : 5, 10, angle, 0, TAU); ctx.stroke();
@@ -191,7 +202,7 @@ function drawWorld({ map, solids, time = 0, chains = [] }, hue) {
     const s = solids[i];
     if (s.gone) continue;
     if (i < fixed) {
-      const h = s.y + s.h >= WORLD.h ? s.h + 400 : s.h;
+      const h = s.h;
       ctx.fillStyle = `hsl(${hue} 24% 36%)`; ctx.fillRect(s.x, s.y, s.w, h);
       ctx.fillStyle = `hsl(${hue} 38% 62%)`; ctx.fillRect(s.x, s.y, s.w, 5);
     } else if (i < moving) {
@@ -228,6 +239,49 @@ function drawWorld({ map, solids, time = 0, chains = [] }, hue) {
   }
 }
 
+function drawZones({ zones = [], players, time = 0 }) {
+  const secs = time * TICK;
+  for (const z of zones) {
+    if (z[0] === 'bee') {
+      const p = players.find((o) => o.i === z[2]);
+      if (!p?.al) continue;
+      const a = z[1] + secs * 3, d = p.info.stats.size + 38;
+      ctx.fillStyle = p.info.color; circle(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; circle(p.x + Math.cos(a) * d, p.y + Math.sin(a) * d, 3); ctx.fill();
+      continue;
+    }
+    const [type, x, y, r, t, color = '#fff'] = z;
+    if (type === 'mine') {
+      ctx.fillStyle = '#2b363c'; circle(x, y, 11); ctx.fill();
+      ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.stroke();
+      ctx.fillStyle = Math.sin(secs * 9) > 0 ? '#ff6a5e' : '#5a2622'; circle(x, y, 4); ctx.fill();
+    } else if (type === 'hole') {
+      ctx.lineWidth = 3;
+      for (let i = 0; i < 4; i++) {
+        const f = 1 - ((secs * 1.3 + i / 4) % 1);
+        ctx.globalAlpha = 0.5 * (1 - f); ctx.strokeStyle = color; circle(x, y, r + f * 330); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = '#000'; circle(x, y, r * (1 + 0.06 * Math.sin(secs * 20))); ctx.fill();
+      ctx.lineWidth = 5; ctx.strokeStyle = color; ctx.stroke();
+    } else if (type === 'meteor') {
+      ctx.setLineDash([12, 10]); ctx.lineWidth = 3; ctx.strokeStyle = '#ff8a4a'; circle(x, y, r * 0.8); ctx.stroke(); ctx.setLineDash([]);
+      const h = t * 1400;
+      ctx.lineCap = 'round'; ctx.lineWidth = 30; ctx.strokeStyle = '#ff8a4a70';
+      ctx.beginPath(); ctx.moveTo(x, y - h); ctx.lineTo(x + 40, y - h - 170); ctx.stroke();
+      ctx.fillStyle = '#ffd9a0'; circle(x, y - h, 22); ctx.fill();
+    } else if (type === 'beam') {
+      ctx.fillStyle = color; ctx.globalAlpha = 0.12 + 0.2 * Math.max(0, 1 - t / 0.75); ctx.fillRect(x - r, 0, r * 2, WORLD.h);
+      ctx.globalAlpha = 1; ctx.fillRect(x - 1.5, 0, 3, WORLD.h);
+    } else {   // anything on a fuse
+      ctx.lineWidth = 3; ctx.strokeStyle = color; ctx.globalAlpha = 0.7;
+      circle(x, y, r * Math.max(0.05, 1 - t)); ctx.stroke();
+      ctx.globalAlpha = 0.12; ctx.fillStyle = color; circle(x, y, r); ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+  }
+}
+
 /** scene: { map, players: [{...snapshot, info}], bullets, meId, mouse } */
 export function draw(scene, dt) {
   const dpr = resize();
@@ -247,13 +301,30 @@ export function draw(scene, dt) {
 
   if (scene.map) {
     // the pit
-    const g = ctx.createLinearGradient(0, WORLD.h - 60, 0, WORLD.h);
+    const pit = scene.pitY ?? WORLD.h, risen = pit < WORLD.h;
+    const g = ctx.createLinearGradient(0, pit - 60, 0, pit);
     g.addColorStop(0, '#ff6a5e00'); g.addColorStop(1, '#ff6a5e66');
-    ctx.fillStyle = g; ctx.fillRect(0, WORLD.h - 60, WORLD.w, 60);
+    ctx.fillStyle = g; ctx.fillRect(0, pit - 60, WORLD.w, 60);
     drawWorld(scene, hue);
+    if (risen) {
+      const wave = (x) => pit + Math.sin(x / 70 + scene.time / 22) * 5;
+      ctx.beginPath(); ctx.moveTo(-600, WORLD.h + 400);
+      for (let x = -600; x <= WORLD.w + 600; x += 20) ctx.lineTo(x, wave(x));
+      ctx.lineTo(WORLD.w + 600, WORLD.h + 400);
+      ctx.fillStyle = '#d8402fd9'; ctx.fill();
+      ctx.beginPath(); for (let x = -600; x <= WORLD.w + 600; x += 20) ctx.lineTo(x, wave(x));
+      ctx.lineWidth = 6; ctx.strokeStyle = '#ffb27a'; ctx.stroke();
+    }
   }
 
   for (const [id, t] of flash) t - dt <= 0 ? flash.delete(id) : flash.set(id, t - dt);
+
+  drawZones(scene);
+  beams = beams.filter((b) => (b.t -= dt) > 0);
+  for (const b of beams) {
+    const w = b.r * Math.min(1, b.t / 0.2);
+    ctx.fillStyle = '#ffffffd0'; ctx.fillRect(b.x - w, -400, w * 2, WORLD.h + 800);
+  }
 
   for (const b of scene.bullets) {
     const v = Math.hypot(b.vx, b.vy) || 1, len = Math.min(70, v * 0.045);

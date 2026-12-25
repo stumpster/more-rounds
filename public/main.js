@@ -1,7 +1,8 @@
 import { TICK, BTN, newBody, copyBody, stepPlayer } from '/shared/physics.js';
-import { solidsAt, carry } from '/shared/world.js';
+import { solidsAt, carry, pitAt } from '/shared/world.js';
 import { draw, effect, clearEffects, screenToWorld } from './render.js';
-import { play, unlock, toggleMute } from './audio.js';
+import { play, unlock, toggleMute, muted } from './audio.js';
+import { setLevel, tension, toggleMusic } from './music.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -45,7 +46,7 @@ function connect(name, room) {
   sock.onmessage = (e) => { if (sock === ws) receive(JSON.parse(e.data)); };
   sock.onclose = () => {
     if (sock !== ws) return;
-    if (myId) { show('lost', true); state = null; }
+    if (myId) { show('lost', true); state = null; setLevel(0); }
     else if (!$('error').textContent) $('error').textContent = 'Could not reach the server.';
   };
 }
@@ -63,6 +64,8 @@ function receive(m) {
     document.activeElement?.blur();
   } else if (m.t === 'state') {
     const newRound = state?.round !== m.round;
+    // Keep the same map object all round: worked-out platform motion is stored against it.
+    if (!newRound && state.map.id === m.map.id) m.map = state.map;
     state = m; offers = m.offers;
     if (newRound) { clearEffects(); snaps = []; worldT = 0; }
     refreshUI();
@@ -91,11 +94,12 @@ function onSnap(s) {
   else {
     // Rewind to the server's answer, then replay inputs it has not seen yet.
     const st = info(myId).stats;
-    pending.forEach((i, n) => stepPlayer(body, i.bits, st, solidsNow(worldT - pending.length + 1 + n), fans()));
+    pending.forEach((i, n) => stepPlayer(body, i.bits, st, solidsNow(worldT - pending.length + 1 + n), fans(), pitAt(worldT - pending.length + 1 + n, state.pitAfter)));
     const dx = body.x - old.x, dy = body.y - old.y;
     prev.x += dx; prev.y += dy;
     if (wasPredicting && Math.hypot(dx, dy) < 140) { err.x -= dx; err.y -= dy; } else err.x = err.y = 0;
   }
+  setLevel(tension(s, (id) => info(id)?.stats.maxHp));
   updateBanner(s);
 }
 
@@ -114,6 +118,7 @@ const inGame = () => state && ['countdown', 'fight', 'roundEnd'].includes(state.
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') return;
   if (e.code === 'KeyM' && !e.repeat) toggleMute();
+  if (e.code === 'KeyN' && !e.repeat) toggleMusic(muted);
   if (offers && /^Digit[1-9]$/.test(e.code)) choose(Number(e.code.slice(5)) - 1);
   if (KEYMAP[e.code] && inGame()) { e.preventDefault(); keys.add(e.code); if (!e.repeat) latched |= KEYMAP[e.code]; }
 });
@@ -152,7 +157,7 @@ function step() {
   send({ t: 'in', s: seq, m: bits, a: Math.round(aimAngle() * 1000) / 1000 });
   pending.push({ seq, bits });
   if (pending.length > 120) pending.shift();
-  stepPlayer(body, bits, info(myId).stats, solidsNow(worldT), fans());
+  stepPlayer(body, bits, info(myId).stats, solidsNow(worldT), fans(), pitAt(worldT, state.pitAfter));
 }
 
 // ---------- frame loop ----------
@@ -169,7 +174,7 @@ function buildScene(alpha) {
   const f = b === a ? 0 : Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)));
   const latest = snaps.at(-1);
   const time = Math.max(0, worldT - 1 + alpha);
-  Object.assign(scene, { time, solids: solidsNow(time), chains: latest.ch });
+  Object.assign(scene, { time, pitY: pitAt(time, state.pitAfter), solids: solidsNow(time), chains: latest.ch });
   const past = solidsNow(lerp(a.rt, b.rt, f));
 
   for (const q of b.p) {
@@ -194,6 +199,7 @@ function buildScene(alpha) {
   // Bullets fly on rails between snapshots, so show them in the present. That
   // makes shield timing match what you see.
   const ahead = Math.min(0.1, Math.max(0, now - latest.t));
+  scene.zones = latest.z;
   for (const [id, x, y, vx, vy, r, color] of latest.b) scene.bullets.push({ id, x: x + vx * ahead, y: y + vy * ahead, vx, vy, r, color });
   return scene;
 }
@@ -237,6 +243,8 @@ function choose(i) {
 /** Could this card still lead to a combo the player does not have? */
 const buildsCombo = (id, owned) => Object.entries(catalog).some(([combo, c]) => c.requires.includes(id) && !owned.includes(combo));
 
+const mythicOf = (id) => catalog[state.mythics.find((m) => m.player === id)?.card];
+
 function refreshUI() {
   const { phase, players, host } = state;
   const isHost = host === myId;
@@ -269,7 +277,10 @@ function refreshUI() {
     name.append(pips);
     const counts = new Map();
     for (const id of p.cards) counts.set(id, (counts.get(id) ?? 0) + 1);
-    box.append(name, el('div', 'owned', [...counts].map(([id, n]) => (catalog[id]?.name ?? id) + (n > 1 ? ` x${n}` : '')).join(', ')));
+    const owned = el('div', 'owned');
+    [...counts].forEach(([id, n], i) => owned.append(i ? ', ' : '',
+      el('span', catalog[id]?.rarity === 'mythic' ? 'mythic-name' : '', (catalog[id]?.name ?? id) + (n > 1 ? ` x${n}` : ''))));
+    box.append(name, owned);
     return box;
   }));
 
@@ -277,7 +288,8 @@ function refreshUI() {
     const me = info(myId);
     const waiting = players.filter((p) => p.picking).map((p) => p.name);
     $('pickTitle').textContent = me.picking ? 'You lost the round. Take an upgrade.'
-      : state.winner === myId ? 'You won the round' : 'Upgrade taken';
+      : state.winner === myId ? 'You won the round'
+        : mythicOf(myId) ? `Mythic unlocked: ${mythicOf(myId).name}` : 'Upgrade taken';
     $('pickNote').dataset.text = me.picking ? '' : `Waiting for ${waiting.join(', ')}`;
     $('cards').replaceChildren(...(offers ?? []).map((id, i) => {
       const c = catalog[id], b = el('button', `card ${c.rarity}`), top = el('span', 'rarity', c.rarity[0].toUpperCase() + c.rarity.slice(1)), ul = el('ul');
@@ -285,7 +297,7 @@ function refreshUI() {
       for (const s of c.stats) ul.append(el('li', s[0] === '-' ? 'down' : 'up', s));
       b.append(top, el('b', '', c.name), el('span', 'desc', c.desc));
       if (c.requires.length) b.append(el('span', 'needs', c.requires.map((r) => catalog[r]?.name ?? r).join(' + ')));
-      if (buildsCombo(id, me.cards)) b.append(el('span', 'builds', 'Combo piece'));
+      if (buildsCombo(id, me.cards)) b.append(el('span', c.requires.length ? 'builds mythic-name' : 'builds', c.requires.length ? 'Mythic piece' : 'Combo piece'));
       b.append(ul);
       b.onclick = () => choose(i);
       return b;
@@ -305,10 +317,17 @@ function updateBanner(s) {
   for (const p of s.p) document.querySelector(`#hud [data-id="${p.i}"]`)?.classList.toggle('out', !p.al);
   let main = '', sub = '', color = '#fff';
   const w = info(state?.winner), me = s.p.find((p) => p.i === myId);
-  if (s.ph === 'countdown') { main = `Round ${state.round}`; sub = me ? state.map.name : 'You join next round'; }
+  if (s.ph === 'countdown') { main = `Round ${state.round}`; sub = me ? state.map.name : 'You join next round';
+    const [m, ...more] = state.mythics;
+    if (m && catalog[m.card]) {
+      main = `${info(m.player)?.name ?? 'Someone'} unlocked ${catalog[m.card].name}`;
+      sub = more.length ? `Also unlocked: ${more.map((o) => `${catalog[o.card]?.name} (${info(o.player)?.name})`).join(', ')}` : catalog[m.card].desc;
+      color = '#ffcf5c';
+    }
+  }
   else if (s.ph === 'roundEnd') { main = w ? `${w.name} takes the round` : 'Draw'; color = w?.color ?? '#fff'; if (!w) sub = 'Everyone upgrades'; }
   else if (s.ph === 'matchEnd') { main = `${w?.name ?? 'Nobody'} wins the match`; color = w?.color ?? '#fff'; sub = `Back to the lobby in ${Math.ceil(s.T)}`; }
-  else if (s.sd) sub = 'Sudden death: everyone is losing health';
+  else if (s.sd) sub = 'The pit is rising. Get to high ground!';
   else if (s.ph === 'fight' && !me) sub = 'Watching. You join next round.';
   const key = main + sub;
   if (key === bannerKey) return;

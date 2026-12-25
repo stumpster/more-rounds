@@ -12,10 +12,11 @@ export const BASE_STATS = {
   fireCooldown: 0.3, ammo: 3, reloadTime: 1.5,
   pellets: 1, burst: 1, spread: 0,       // spread in radians
   knockback: 1, bounces: 0,
+  ghost: 0,          // seconds of flight during which shots ignore terrain
   range: 0,          // px before a shot vanishes, 0 = unlimited
   recoil: 1,         // multiplier on the kick you feel when shooting
   homing: 0,         // turn rate, radians per second
-  explosion: 0,      // blast radius in px
+  explosion: 0,      // blast radius in px for a basic shot; grows with damage
   growth: 0,         // extra damage per second of flight (1 = +100%/s)
   lifesteal: 0,      // fraction of damage dealt
   poison: 0,         // extra damage dealt over 3s, as a fraction of the hit
@@ -23,6 +24,9 @@ export const BASE_STATS = {
   slow: 0,           // 0..0.8
   // shield
   shieldTime: 0.3, shieldCooldown: 4, shieldRadius: 28,   // radius is beyond the body
+  shieldBreak: 0,    // seconds of flight after which shots break shields, 0 = never
+  autoParry: 0,      // seconds between automatic reflects, 0 = never
+  poise: 0,          // resistance to knockback
   shieldEcho: 0,     // free follow-up shields
   reflectPower: 1,   // damage and speed multiplier on returned shots
 };
@@ -33,11 +37,13 @@ export const RULES = {
   pickSeconds: 25,
   countdownSeconds: 2,
   roundEndSeconds: 1.8,
-  suddenDeathAfter: 60,   // seconds; then everyone bleeds until someone is left
+  suddenDeathAfter: 60,   // seconds; then the pit rises and swallows the level
   friendlyFire: 1,        // 1 = your own bullets can hit you once they have left you
   pitDamage: 20,
   crushDamage: 40,        // pinned by a moving or falling platform
   maxPlayers: 6,
 };
 
-export const RARITY_WEIGHT = { common: 10, uncommon: 5, rare: 2, combo: 30 };   // combo is high because few are ever eligible
+export const RARITY_WEIGHT = { common: 10, uncommon: 5, rare: 2, combo: 30, mythic: 0 };
+/** Once a player owns a combo, cards that lead to its mythics are weighted at least this much. */
+export const MYTHIC_PIECE_WEIGHT = 40;   // combo is high because few are ever eligible

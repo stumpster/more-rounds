@@ -41,9 +41,15 @@ export function solidsAt(map, tick, broke = []) {
     vx: (now.x - before.x) / TICK, vy: (now.y - before.y) / TICK,
   });
   for (const m of map.movers) add(m, along(m, tick), along(m, tick - 1));
-  map.hanging.forEach((h, i) => out.push(slabAt(h, tick, broke[i] ?? h.chains.map(() => -1), map.solids)));
+  if (map.hanging.length && !broke.length) broke = map.hanging.map((h) => h.chains.map(() => -1));
+  map.hanging.forEach((_, i) => out.push(slabAt(map, i, tick, broke)));
   return out;
 }
+
+const RISE = 20, HIGHEST = 120;   // px per second, and the y where it stops
+/** Surface of the pit. It starts to climb once the round has lasted `after` seconds. */
+export const pitAt = (tick, after) => Math.min(WORLD.h, Math.max(HIGHEST, WORLD.h - (tick * TICK - after) * RISE));
+export const pitIsFull = (y) => y <= HIGHEST;
 
 /** Where a point stuck to `from` ends up when that platform has moved to `to`. */
 export function carry(point, from, to) {
@@ -69,14 +75,18 @@ const HAZARDS = {
 
 /** Fill in defaults and check a map definition. Used by api.map(). */
 export function normalizeMap(m) {
-  if (!m.id || !m.solids?.length || !(m.spawns?.length >= 2)) throw new Error('a map needs id, solids and 2+ spawns');
+  if (!m.id || !(m.solids?.length || m.hanging?.length) || !(m.spawns?.length >= 2)) {
+    throw new Error('a map needs an id, solids or hanging platforms, and 2+ spawns');
+  }
   const check = (o, keys, what) => {
     for (const k of keys) if (!Number.isFinite(o[k])) throw new Error(`map "${m.id}": ${what} needs a number for "${k}"`);
     if (o.to && !(o.to.length === 2 && o.to.every(Number.isFinite))) throw new Error(`map "${m.id}": ${what} "to" must be [x, y]`);
     return o;
   };
-  const solids = m.solids.map((s) => {
-    const [x, y, w, h] = s;
+  const solids = (m.solids ?? []).map((s) => {
+    const [x, y, w] = s;
+    // Ground that reaches the bottom of the screen keeps going, so nobody can slip under it.
+    const h = y + s[3] >= WORLD.h ? s[3] + 400 : s[3];
     return check({ x, y, w, h }, ['x', 'y', 'w', 'h'], 'solid');
   });
   const movers = (m.movers ?? []).map((o) => {
@@ -85,8 +95,14 @@ export function normalizeMap(m) {
     if (!(v.seconds >= (v.mode === 'piston' ? 1.6 : 0.5))) throw new Error(`map "${m.id}": mover "seconds" is too short`);
     return v;
   });
-  const hanging = (m.hanging ?? []).map((o) => {
+  const hanging = (m.hanging ?? []).map((o, i, all) => {
     const v = check({ chains: [14, o.w - 14], chainHp: 100, top: 0, ...o }, ['x', 'y', 'w', 'h', 'chainHp', 'top'], 'hanging platform');
+    if (v.on !== undefined) {
+      const up = Number.isInteger(v.on) && v.on >= 0 && v.on < i ? all[v.on] : null;
+      if (!up) throw new Error(`map "${m.id}": "on" must be the index of an earlier hanging platform`);
+      if (v.chains.some((c) => v.x + c < up.x || v.x + c > up.x + up.w)) throw new Error(`map "${m.id}": chains must reach the platform above`);
+      v.top = up.y + up.h;
+    }
     if (!v.chains.length || v.top >= v.y) throw new Error(`map "${m.id}": hanging platform needs chains above it`);
     return v;
   });

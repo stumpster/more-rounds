@@ -3,7 +3,9 @@ import { createRegistry, loadMods } from '../server/registry.js';
 import { Game } from '../server/game.js';
 import { BTN, newBody, copyBody, stepPlayer, boxHits, TICK } from '../shared/physics.js';
 import { chainLine } from '../shared/slab.js';
-import { normalizeMap, solidsAt, hazardAt } from '../shared/world.js';
+import { normalizeMap, solidsAt, hazardAt, pitAt } from '../shared/world.js';
+globalThis.localStorage = { getItem: () => null, setItem() {} };
+const { tension } = await import('../public/music.js');
 import { fileURLToPath } from 'node:url';
 
 let seed = 7;
@@ -26,6 +28,9 @@ function duel(cardsA = [], cardsB = []) {
   g.phase = 'fight'; g.phaseT = 0;
   return { g, a, b };
 }
+/** Every card needed to end up with `id`, in a valid pick order. */
+const parts = (id) => [...new Set(reg.cards.get(id).requires.flatMap((r) => [...parts(r), r]))];
+const full = (id) => [...parts(id), id];
 /** Flat floor plus the given moving parts. */
 const rig = (g, parts) => { const m = normalizeMap({ ...flat, solids: [[0, 800, 1600, 100]], ...parts }); g.setMap(m); return m; };
 const run = (g, n, each) => { for (let i = 0; i < n; i++) { each?.(i); g.tick(); } };
@@ -123,8 +128,8 @@ const tests = {
     }
   },
   'every card works, stacked three deep'() {
-    for (const [id, card] of reg.cards) {
-      const { g, a, b } = duel([...card.requires, id, id, id]); let seq = 0;
+    for (const id of reg.cards.keys()) {
+      const { g, a, b } = duel([...parts(id), id, id, id]); let seq = 0;
       run(g, 240, (i) => {
         g.queueInput(a, ++seq, BTN.FIRE | (i % 60 === 5 ? BTN.SHIELD : 0) | (i % 40 < 9 ? BTN.JUMP | BTN.RIGHT : 0), -0.25);
       });
@@ -143,7 +148,7 @@ const tests = {
   'combos are offered only with every requirement, then only once'() {
     const { g, a } = duel();
     const offered = (cards, id) => { a.cards = cards; for (let i = 0; i < 300; i++) if (g.rollOffers(a).includes(id)) return true; return false; };
-    for (const c of [...reg.cards.values()].filter((c) => c.requires.length)) {
+    for (const c of [...reg.cards.values()].filter((c) => c.rarity === 'combo')) {
       for (const r of c.requires) assert(reg.cards.has(r), `${c.id} needs unknown ${r}`);
       assert(!offered([], c.id), c.id);
       for (const r of c.requires) assert(!offered(c.requires.filter((x) => x !== r), c.id), `${c.id} without ${r}`);
@@ -242,7 +247,7 @@ const tests = {
     shoot(614); assert.deepEqual(g.chains[0], [0, 60]);
     let steep = 0, left = 0, right = 0;
     run(g, 240, () => { const s = g.solids[1]; steep = Math.max(steep, s.s * s.s); left = Math.max(left, 786 - s.cx); right = Math.max(right, s.cx - 786);
-      const l = chainLine(g.map.hanging[0], 1, s); assert(Math.hypot(l.bx - l.ax, l.by - l.ay) < 303, 'chain does not stretch'); });
+      const l = chainLine(g.map, 0, 1, g.solids); assert(Math.hypot(l.bx - l.ax, l.by - l.ay) < 303, 'chain does not stretch'); });
     assert(steep > 0.95, 'tips to vertical'); assert(right > 15, `swings past the chain (${right})`); assert(left > 50);
     run(g, 2500); const s = g.solids[1]; assert(Math.abs(s.cx - 786) < 20 && Math.abs(s.c) < 0.2, `hangs straight down in the end: ${s.cx} ${s.c}`);
     g.phase = 'fight'; g.blast(786, 150, 80, 99, a); run(g, 150);
@@ -298,6 +303,107 @@ const tests = {
       if (id === 'yo-yo') { run(d.g, 70); assert.equal(d.a.hp, 100); }
     }
   },
+  'platforms chained to platforms follow the one above'() {
+    const parts = { solids: [], hanging: [{ x: 500, y: 200, w: 300, h: 24 }, { x: 550, y: 400, w: 200, h: 24, on: 0 }, { x: 580, y: 560, w: 140, h: 24, on: 1 }] };
+    const m = normalizeMap({ ...flat, ...parts }), no = () => [[-1, -1], [-1, -1], [-1, -1]];
+    const taut = (br, t) => { const s = solidsAt(m, t, br); return [1, 2].flatMap((i) => [0, 1].filter((c) => br[i][c] < 0 || br[i][c] >= t).map((c) => { const l = chainLine(m, i, c, s); return Math.hypot(l.ax - l.bx, l.ay - l.by) - (m.hanging[i].y - m.hanging[i].top); })); };
+    let br = no(); br[1][0] = 10;                       // cut the middle: top stays, bottom follows
+    assert.equal(solidsAt(m, 200, br)[0].y, 200); assert(solidsAt(m, 40, br)[1].rot && solidsAt(m, 40, br)[2].rot);
+    br = no(); br[0][0] = 10;                           // cut the top: all swing, no chain stretches
+    for (let t = 0; t < 900; t += 7) for (const over of taut(br, t)) assert(over < 6, `stretched ${over} at ${t}`);
+    assert(solidsAt(m, 60, br).every((s) => s.rot));
+    br[0][1] = 200; assert(solidsAt(m, 500, br).every((s) => s.gone), 'all fall together');
+    // Learning about a break later must give the same answer as knowing it from the start.
+    const live = normalizeMap({ ...flat, ...parts }), seen = no(), all = [[0, 0, 20], [2, 1, 75], [1, 1, 140], [0, 1, 300]];
+    for (let t = 0; t < 420; t++) { solidsAt(live, t, seen); for (const [i, c, when] of all) if (when === t) seen[i][c] = t; }
+    const fresh = normalizeMap({ ...flat, ...parts });
+    for (const t of [50, 100, 200, 299, 310, 340]) assert.deepEqual(solidsAt(live, t, seen), solidsAt(fresh, t, seen), `t${t}`);
+    assert.throws(() => normalizeMap({ ...flat, solids: [], hanging: [{ x: 0, y: 200, w: 100, h: 24, on: 0 }] }), /earlier/);
+  },
+  'mythics: awarded free on completing both combos, never offered'() {
+    const mythics = [...reg.cards.values()].filter((c) => c.rarity === 'mythic'); assert.equal(mythics.length, 17);
+    let quick = 0;
+    for (const m of mythics) {
+      assert(m.requires.length === 2 && m.requires.every((r) => reg.cards.get(r)?.rarity === 'combo'), m.id);
+      const list = parts(m.id); if (list.length === 4) quick++;
+      const { g, a } = duel(); g.phase = 'pick';
+      list.forEach((id, i) => { a.offers = [id]; assert(g.pick(a, 0)); assert.equal(a.cards.includes(m.id), i === list.length - 1, `${m.id} after ${id}`); });
+      assert(g.mythics.some((x) => x.card === m.id && x.player === a.id));
+      for (let i = 0; i < 40; i++) assert(!g.rollOffers(a).some((id) => reg.cards.get(id).rarity === 'mythic'));
+    }
+    assert.equal(quick, 6, 'reachable in four picks');
+  },
+  'missing mythic pieces are offered far more often'() {
+    const { g, a } = duel(); const rate = (cards, id) => { a.cards = cards; let n = 0; for (let i = 0; i < 1500; i++) n += g.rollOffers(a).includes(id); return n / 1500; };
+    const before = rate(['powder-keg', 'rubber-rounds'], 'flat-shot'), after = rate(['powder-keg', 'rubber-rounds', 'chain-reaction'], 'flat-shot');
+    assert(after > before * 1.7, `${before} -> ${after}`); console.log(`     flat-shot offered ${Math.round(before * 100)}% -> ${Math.round(after * 100)}% once Chain Reaction is owned`);
+  },
+  'new upgrades and combos'() {
+    let d = duel(['ghost-rounds']); rig(d.g, { solids: [[0, 800, 1600, 100], [500, 600, 40, 200]] }); d.a.aim = 0; d.b.x = 700; d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 25); assert(d.b.hp < 100, 'through the wall');
+    d = duel(['overcharge']); run(d.g, 70); d.g.shoot(d.a); assert(d.g.bullets[0].damage > 75); d.g.shoot(d.a); assert.equal(d.g.bullets[1].damage, 35);
+    d = duel(['mine-layer']); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2); run(d.g, 60); assert.equal(d.g.zones.length, 1); d.b.x = d.g.zones[0].x; d.b.y = 778; run(d.g, 3); assert.equal(d.g.zones.length, 0); assert(d.b.hp < 100);
+    d = duel(full('firecracker')); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2, { bounces: 0 }); run(d.g, 4); assert.equal(d.g.bullets.filter((b) => b.tag === 'bomblet').length, 3);
+    const hurt = (cards, set) => { const e = duel(cards); set?.(e); e.g.spawnBullet(e.a, 0, { x: 940, y: 778, gravity: 0 }); run(e.g, 3); return 100 - e.b.hp; };
+    assert(hurt(full('brittle'), (e) => { e.b.slowT = 1; e.b.slowAmt = 0.4; }) > hurt(full('brittle')) * 1.4);
+    assert(hurt(full('berserker'), (e) => { e.a.hp = 20; }) > hurt(full('berserker')) * 1.4);
+    d = duel(full('bunker-buster')); let s = d.g.spawnBullet(d.a, 0, { x: 940, y: 778, gravity: 0 }); s.age = 0.6; d.g.raiseShield(d.b); run(d.g, 3); assert(d.b.hp < 100 && s.owner === d.a.id);
+    d = duel(full('grudge')); d.g.damage(d.a, 999); d.g.shoot(d.a); assert(d.g.bullets[0].damage > d.a.stats.damage * 1.9);
+    d = duel(full('hunter-mines')); d.b.x = 700; d.g.addZone; const m = (d.g.spawnBullet(d.a, 1.2), run(d.g, 10), d.g.zones[0]); const x = m.x; run(d.g, 60); assert(m.x > x + 40, 'crawls');
+    d = duel([], full('iron-maiden')); d.g.damage(d.b, 5, d.a); assert.equal(d.g.bullets.length, 8);
+    d = duel(full('railgun')); run(d.g, 70); d.g.shoot(d.a); assert(d.g.bullets[0].ghost === 9 && d.g.bullets[0].g === 0);
+  },
+  'mythic effects'() {
+    let d = duel(full('perpetual-motion')); d.b.x = 1500; d.b.hp = 1e9; d.a.aim = -1; d.g.shoot(d.a); let s = d.g.bullets[0]; run(d.g, 300, () => { d.b.x = s.x < 800 ? 1560 : 40; d.b.y = 778; }); assert(!s.dead, 'still going'); assert(s.damage <= d.a.stats.damage * 4 && s.damage > 100);
+    d = duel(full('carpet-bomb')); d.b.x = 1500; d.g.raiseShield(d.a); run(d.g, 200); assert(d.g.fx.filter((e) => e.k === 'boom').length > 15);
+    d = duel(full('the-hive')); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2); run(d.g, 5); assert.equal(d.g.zones.filter((z) => z.type === 'bee').length, 1);
+    d.b.x = 700; run(d.g, 3); d.g.raiseShield(d.a); assert.equal(d.g.bullets.filter((b) => b.tag === 'bee').length, 1); run(d.g, 90); assert(d.b.hp < 100);
+    d = duel(full('absolute-zero')); const hit = () => { d.g.spawnBullet(d.a, 0, { x: d.b.x - 60, y: d.b.y, gravity: 0, damage: 5 }); run(d.g, 3); };
+    hit(); assert.equal(d.b.frozenT, 0); run(d.g, 20); hit(); assert(d.b.frozenT > 1); const fx = d.b.x; run(d.g, 120); hit(); assert.equal(d.b.frozenT, 0, 'immune after thawing');
+    d = duel(full('extinction-event')); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2, { bounces: 0 }); run(d.g, 4); assert.equal(d.g.zones.filter((z) => z.type === 'meteor').length, 3); d.b.x = d.g.zones[0].x; run(d.g, 90); assert(d.b.hp < 60);
+    d = duel(full('event-horizon')); d.a.aim = Math.PI; d.b.x = 650; d.g.raiseShield(d.a); run(d.g, 60); assert(d.b.x < 560, `pulled to ${d.b.x}`); run(d.g, 80); assert(d.b.hp < 60);
+    d = duel(full('undying-sun')); d.b.x = 1500; d.g.damage(d.a, 999); assert(d.a.sunT > 3.9 && d.g.damage(d.a, 50) === 0); d.b.x = 480; d.b.hp = 10; const lives = d.a.livesLeft; run(d.g, 40); assert(!d.b.alive && d.a.livesLeft === lives + 1);
+    d = duel(full('supernova')); d.g.blast(800, 400, 100, 10, d.a); run(d.g, 60); assert.equal(d.g.fx.filter((e) => e.k === 'boom').length, 2, 'repeats once');
+    d = duel(full('eternal-winter')); run(d.g, 5); assert(d.b.slowT > 0 && !d.a.slowT);
+    d = duel(full('endless-swarm')); let q = 0; d.b.hp = 1e9; run(d.g, 120, () => d.g.queueInput(d.a, ++q, BTN.FIRE, -1)); assert.equal(d.a.ammo, d.a.stats.ammo - (d.a.fireCd === d.a.stats.fireCooldown ? 1 : 0));
+    d = duel(full('orbital-strike')); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2); run(d.g, 5); d.b.x = d.g.zones[0].x; run(d.g, 38); d.g.raiseShield(d.b); run(d.g, 8); assert.equal(d.b.hp, 52, 'through a shield');
+    assert(duel(full('everywhere-at-once')).a.stats.shieldCooldown <= 0.8); assert.equal(duel(full('unfinished-business')).a.stats.lives, 3);
+    d = duel([], full('untouchable')); s = d.g.spawnBullet(d.a, 0, { x: 940, y: 778, gravity: 0 }); run(d.g, 3); assert.equal(s.owner, d.b.id); assert.equal(d.b.hp, d.b.stats.maxHp);
+    d = duel(full('final-word')); s = d.g.spawnBullet(d.a, 0, { x: 940, y: 778 }); d.g.raiseShield(d.b); run(d.g, 2); assert(d.b.hp < 70 && s.owner === d.a.id);
+    d = duel(full('infestation')); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2, { bounces: 0 }).tag = undefined; run(d.g, 45); const mines = d.g.zones.filter((z) => z.type === 'mine').length; assert(mines >= 1); d.b.x = d.g.zones.find((z) => z.type === 'mine').x; run(d.g, 2); assert(d.g.zones.length > mines);
+    d = duel(full('colossus')); assert(d.a.stats.maxHp > 350); d.b.x = d.a.x + d.a.stats.size + 20; run(d.g, 10); assert(d.b.hp < 95);
+  },
+  'frozen and flying players are predicted exactly'() {
+    const { g, a } = duel(); g.freeze(a, 0.5); const mine = copyBody(a); let seq = 0;
+    run(g, 120, (i) => { if (i === 50) a.flyT = mine.flyT = 1; const bits = BTN.RIGHT | (i % 9 ? BTN.JUMP : 0); g.queueInput(a, ++seq, bits, 0); stepPlayer(mine, bits, a.stats, g.map.solids); });
+    assert.deepEqual(copyBody(a), mine); assert(a.y < 500);
+  },
+  'sudden death: the pit rises, and always ends the round'() {
+    const { g, a, b } = duel(['slow-mend', 'everywhere-at-once'], ['slow-mend', 'steady-guard']); g.rules = { ...g.rules, suddenDeathAfter: 1 };
+    run(g, 60); assert.equal(g.pitY, 900); assert.equal(a.hp, a.stats.maxHp); run(g, 60 * 5); assert(Math.abs(g.pitY - 800) < 2, `${g.pitY}`);
+    let q = 0, n = 0; const mine = copyBody(a); let same = true;
+    while (g.phase === 'fight' && ++n < 60 * 120) {
+      const bits = (n % 20 < 12 ? BTN.JUMP : 0) | (n % 12 < 2 ? BTN.SHIELD : 0); g.queueInput(a, ++q, bits, 0); g.queueInput(b, q, bits, 0);
+      if (n < 200 && a.alive) { stepPlayer(mine, bits, a.stats, g.map.solids, [], pitAt(g.roundTick + 1, 1)); g.tick(); same &&= JSON.stringify(copyBody(a)) === JSON.stringify(mine); } else g.tick();
+    }
+    assert(same, 'client predicts the rising pit'); assert.notEqual(g.phase, 'fight', 'shields and healing cannot stall forever'); assert(g.pitY < 700);
+  },
+  'nobody can get under ground that reaches the bottom'() {
+    const { g, a } = duel(); g.setMap(normalizeMap({ ...flat, solids: [[500, 700, 600, 200]] })); a.y = 850; a.x = 450; let q = 0, pits = 0;
+    run(g, 60, () => { g.queueInput(a, ++q, BTN.RIGHT, 0); }); pits = g.fx.filter((e) => e.k === 'pit').length; assert.equal(pits, 1);
+  },
+  'music tension rises as health drops'() {
+    const at = (hp, extra = {}) => tension({ ph: 'fight', p: hp.map((h, i) => ({ i, h, al: h > 0 ? 1 : 0 })), ...extra }, () => 100);
+    const run = [[100, 100], [65, 100], [65, 65], [30, 65], [30, 30], [5, 5]].map((h) => at(h));
+    assert(run[0] < 0.15 && run.at(-1) > 0.95, String(run)); assert(run.every((v, i) => !i || v > run[i - 1]), String(run));
+    assert(at([100, 0, 0, 100]) > at([100, 100, 100, 100]) + 0.2, 'deaths count');
+    assert.equal(at([100, 100], { sd: 1 }), 1); assert.equal(at([5, 5], { ph: 'pick' }), 0);
+  },
+  'explosion size follows the damage of the shot'() {
+    const size = (cards, opts) => { const { g, a } = duel(['powder-keg', ...cards]); const s = g.spawnBullet(a, 1.2, opts); s.explosion = 95; while (!s.dead) g.tick(); return g.fx.find((e) => e.k === 'boom').r; };
+    assert(Math.abs(size([], { damage: 35 }) - 95) < 1e-9); assert(Math.abs(size([], { damage: 140 }) - 190) < 1e-9);
+    assert(size([]) < size(['heavy-slug']) && size(['heavy-slug']) < size(['heavy-slug', 'glass-cannon']));
+    assert(size(['scattergun']) < size([])); assert(size([], { damage: 1e6 }) <= 320);
+  },
   'hazards: saw and spikes hurt, bumper only bounces, shield blocks damage, fan lifts'() {
     let d = duel(); rig(d.g, { hazards: [{ type: 'saw', x: 380, y: 800 }] }); run(d.g, 2); assert.equal(d.a.hp, 70); assert(d.a.vx > 0);
     run(d.g, 10); assert.equal(d.a.hp, 70, 'not every tick');
@@ -318,6 +424,17 @@ const tests = {
       for (const p of g.players) assert(Number.isFinite(p.x + p.y + p.vx + p.vy), m.id);
     }
   },
+  'six bots with random mythics on every map: no errors, still fast'() {
+    const ids = [...reg.cards.values()].filter((c) => c.rarity === 'mythic').map((c) => c.id); let worst = 0, k = 0;
+    for (const m of reg.maps.values()) {
+      const g = new Game(reg, { random }); for (let i = 0; i < 6; i++) g.addPlayer(`B${i}`, true);
+      g.start(); for (const p of g.players) { p.cards = [...full(ids[k++ % ids.length]), ...full(ids[(k * 5) % ids.length])]; g.rebuildStats(p); } g.startRound(); g.setMap(m);
+      g.players.forEach((p, i) => Object.assign(p, newBody(...m.spawns[i]), { hp: p.stats.maxHp })); g.phase = 'fight'; g.phaseT = 0;
+      const t0 = Date.now(); let n = 0; while (g.phase === 'fight' && n++ < 1500) { g.tick(); assert(JSON.stringify(g.snapshot()).length < 40000); g.fx = []; }
+      worst = Math.max(worst, (Date.now() - t0) / n); assert(!g.badMods, [...g.badMods ?? []].join());
+    }
+    console.log(`     slowest map: ${worst.toFixed(2)}ms per tick (budget 16)`); assert(worst < 6);
+  },
   'full bot matches finish on every seed'() {
     for (let s = 1; s <= 6; s++) {
       seed = s * 991;
@@ -333,8 +450,10 @@ const tests = {
   },
 };
 
+// `node test/sim.test.js 2/3` runs the second third, so shards can run side by side.
+const [part, of] = (process.argv[2] ?? '1/1').split('/').map(Number);
 let failed = 0;
-for (const [name, fn] of Object.entries(tests)) {
+for (const [name, fn] of Object.entries(tests).filter((_, i) => i % of === part - 1)) {
   try { fn(); console.log(`ok   ${name}`); } catch (e) { failed++; console.log(`FAIL ${name}\n     ${e.stack}`); }
 }
 process.exit(failed ? 1 : 0);

@@ -21,7 +21,7 @@ export function newBody(x = 0, y = 0) {
     x, y, vx: 0, vy: 0,
     coyote: 0, wallT: 0, wallDir: 0, airJumps: 0,
     jumpBuf: 0, jumpHeld: false, rising: false,
-    slowT: 0, slowAmt: 0, fell: false,
+    slowT: 0, slowAmt: 0, frozenT: 0, flyT: 0, fell: false,
     on: -1, onX: 0, onY: 0,      // solid underfoot, and where it was when we last looked
                                  // (on a hanging platform: where we are, in its own frame)
     crushed: false,
@@ -141,10 +141,14 @@ function shove(p, st, solids) {
   }
 }
 
-/** `solids` comes from solidsAt() in world.js; `fans` are the map's wind zones. */
-export function stepPlayer(p, bits, st, solids, fans = []) {
+/** `solids` comes from solidsAt() in world.js; `fans` are the map's wind zones,
+ *  `pitY` the surface of the pit. */
+export function stepPlayer(p, bits, st, solids, fans = [], pitY = WORLD.h) {
   const dt = TICK;
   const r = st.size;
+  if (p.frozenT > 0) { p.frozenT = Math.max(0, p.frozenT - dt); bits = 0; }
+  const flying = p.flyT > 0;
+  p.flyT = Math.max(0, p.flyT - dt);
   const dir = (bits & BTN.RIGHT ? 1 : 0) - (bits & BTN.LEFT ? 1 : 0);
   const slow = p.slowT > 0 ? 1 - p.slowAmt : 1;
   p.slowT = Math.max(0, p.slowT - dt);
@@ -189,7 +193,8 @@ export function stepPlayer(p, bits, st, solids, fans = []) {
   if (p.rising && !jump && p.vy < 0) { p.vy *= 0.55; p.rising = false; }
   if (p.vy >= 0) p.rising = false;
 
-  p.vy += GRAVITY * st.gravityScale * (bits & BTN.DOWN ? 1.7 : 1) * dt;
+  if (flying) p.vy = approach(p.vy, ((bits & BTN.DOWN ? 1 : 0) - (jump ? 1 : 0)) * st.moveSpeed * 1.2, 4200 * dt);
+  else p.vy += GRAVITY * st.gravityScale * (bits & BTN.DOWN ? 1.7 : 1) * dt;
   if (p.wallDir && p.wallT > 0 && dir === p.wallDir && p.vy > WALL_SLIDE) p.vy = WALL_SLIDE;
   if (st.glide && jump && !(bits & BTN.DOWN) && p.vy > GLIDE_FALL) p.vy = GLIDE_FALL;
   p.vy = Math.min(p.vy, MAX_FALL);
@@ -254,9 +259,10 @@ export function stepPlayer(p, bits, st, solids, fans = []) {
   } else p.wallT = 0;
 
   // The pit throws you back out. The server charges HP when it sees `fell`.
-  p.fell = p.y > WORLD.h + r;
+  const deep = pitY < WORLD.h ? pitY : WORLD.h + r;   // off screen normally, at the surface once it rises
+  p.fell = p.y > deep;
   if (p.fell) {
-    p.y = WORLD.h + r;
+    if (!solids.some((s) => boxHits(p.x, deep, r, s))) p.y = deep;
     p.on = -1;
     p.vy = -PIT_BOUNCE;
     p.rising = false;

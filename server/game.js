@@ -3,14 +3,15 @@
 
 import { TICK, WORLD, BTN, newBody, copyBody, stepPlayer, boxHits, tiltContact } from '../shared/physics.js';
 import { chainLine } from '../shared/slab.js';
-import { solidsAt, hazardAt } from '../shared/world.js';
-import { RARITY_WEIGHT } from '../content/base.js';
+import { solidsAt, hazardAt, carry, pitAt, pitIsFull } from '../shared/world.js';
+import { RARITY_WEIGHT, MYTHIC_PIECE_WEIGHT } from '../content/base.js';
 import { botInput } from './bot.js';
 
 const COLORS = ['#ff7a3d', '#4db5ff', '#b6e04b', '#ff6fae', '#ffd23f', '#a58bff'];
 const MAX_QUEUED_INPUTS = 12;
 const STARVE_TICKS = 12;
 const MAX_BULLETS = 400;
+const MAX_ZONES = 90;
 const BULLET_LIFE = 7;
 const POISON_TIME = 3;
 
@@ -24,6 +25,8 @@ export class Game {
     this.random = random;
     this.players = [];
     this.bullets = [];
+    this.zones = [];         // mines, black holes, incoming meteors...
+    this.mythics = [];       // unlocked during the latest picks
     this.fx = [];
     this.phase = 'lobby';
     this.phaseT = 0;
@@ -39,6 +42,7 @@ export class Game {
     this.map = map;
     this.fans = map.hazards.filter((h) => h.type === 'fan');
     this.roundTick = 0;
+    this.pitY = WORLD.h;
     this.broke = map.hanging.map((h) => h.chains.map(() => -1));
     this.slamT = map.hanging.map(() => 0);
     this.chains = map.hanging.map((h) => h.chains.map(() => h.chainHp));
@@ -57,6 +61,7 @@ export class Game {
       active: false, alive: false, hp: 0, livesLeft: 0, aim: 0, bits: 0,
       ammo: 0, sinceShot: 0, fireCd: 0, burstLeft: 0, burstT: 0,
       shieldT: 0, shieldCd: 0, shieldHeld: false, echoes: [], dots: [], hazardT: 0,
+      sunT: 0, parryT: 0, thawT: 0, pitT: 0, blinkFrom: null, mem: {},   // mem: scratch space for cards, wiped each round
       queue: [], ack: 0, starved: 0,
       offers: null, botThink: {},
     };
@@ -97,6 +102,7 @@ export class Game {
     s.shieldCooldown = Math.max(0.6, s.shieldCooldown);
     s.shieldTime = clamp(s.shieldTime, 0.05, 1.5);
     s.slow = clamp(s.slow, 0, 0.8);
+    s.poise = Math.max(0, s.poise);
     p.stats = s;
     p.hooks = p.cards.map((id) => ({ id, hooks: this.reg.cards.get(id)?.hooks ?? {} }));
   }
@@ -134,6 +140,8 @@ export class Game {
 
   toLobby() {
     this.bullets = [];
+    this.zones = [];
+    this.mythics = [];
     for (const p of this.players) { p.alive = p.active = false; p.offers = null; p.cards = []; p.wins = 0; this.rebuildStats(p); }
     this.lastWinner = null;
     this.setPhase('lobby');
@@ -145,7 +153,7 @@ export class Game {
     const others = maps.filter((m) => m !== this.map);
     this.setMap(this.pickOne(others.length ? others : maps));
     this.bullets = [];
-    this.fightT = 0;
+    this.zones = [];
     this.lastWinner = null;
     const order = this.shuffle([...this.players]);
     order.forEach((p, i) => {
@@ -153,10 +161,12 @@ export class Game {
       Object.assign(p, newBody(x, y), {
         active: true, alive: true, hp: p.stats.maxHp, livesLeft: p.stats.lives,
         ammo: p.stats.ammo, sinceShot: 0, fireCd: 0, burstLeft: 0, shieldT: 0, shieldCd: 0,
-        hazardT: 0, echoes: [], dots: [], offers: null, bits: 0, aim: x < WORLD.w / 2 ? 0 : Math.PI,
+        sunT: 0, parryT: 0, thawT: 0, pitT: 0, blinkFrom: null, mem: {}, hazardT: 0, echoes: [], dots: [], offers: null, bits: 0, aim: x < WORLD.w / 2 ? 0 : Math.PI,
       });
     });
-    this.setPhase('countdown', this.rules.countdownSeconds);
+    // Give everyone time to read what just got unlocked.
+    this.setPhase('countdown', this.rules.countdownSeconds + (this.mythics.length ? 2.5 : 0));
+    for (const m of this.mythics) this.fxAdd({ k: 'mythic', i: m.player });
     for (const p of this.players) this.run(p.hooks, 'onRoundStart', { player: p });
   }
 
@@ -167,6 +177,7 @@ export class Game {
   }
 
   startPicks() {
+    this.mythics = [];
     for (const p of this.players) {
       p.offers = p.id === this.lastWinner ? null : this.rollOffers(p);
       p.botThink.pickT = 0.8 + this.random() * 1.5;
@@ -175,12 +186,14 @@ export class Game {
   }
 
   rollOffers(p) {
-    const pool = [...this.reg.cards.values()].filter((c) => !(c.unique && p.cards.includes(c.id)) && this.meetsRequirements(p, c));
+    const pool = [...this.reg.cards.values()].filter((c) => RARITY_WEIGHT[c.rarity] > 0 && !(c.unique && p.cards.includes(c.id)) && this.meetsRequirements(p, c));
+    const wanted = this.mythicPieces(p);
+    const weight = (c) => wanted.has(c.id) ? Math.max(MYTHIC_PIECE_WEIGHT, RARITY_WEIGHT[c.rarity]) : RARITY_WEIGHT[c.rarity];
     const out = [];
     while (out.length < this.rules.cardsOffered && pool.length) {
-      let roll = this.random() * pool.reduce((n, c) => n + RARITY_WEIGHT[c.rarity], 0);
+      let roll = this.random() * pool.reduce((n, c) => n + weight(c), 0);
       let i = 0;
-      while (i < pool.length - 1 && (roll -= RARITY_WEIGHT[pool[i].rarity]) > 0) i++;
+      while (i < pool.length - 1 && (roll -= weight(pool[i])) > 0) i++;
       out.push(pool.splice(i, 1)[0].id);
     }
     return out;
@@ -192,10 +205,34 @@ export class Game {
     return card.requires.every((id) => count(p.cards, id) >= count(card.requires, id));
   }
 
+  /** Everything still missing for mythics this player is already part way to. */
+  mythicPieces(p) {
+    const out = new Set(), owns = (id) => p.cards.includes(id);
+    for (const m of this.reg.cards.values()) {
+      if (m.rarity !== 'mythic' || owns(m.id) || !m.requires.some(owns)) continue;
+      for (const id of m.requires) {
+        if (owns(id)) continue;
+        out.add(id);
+        for (const part of this.reg.cards.get(id)?.requires ?? []) if (!owns(part)) out.add(part);
+      }
+    }
+    return out;
+  }
+
+  /** Hand over any mythic whose combos are now complete. */
+  awardMythics(p) {
+    for (const m of this.reg.cards.values()) {
+      if (m.rarity !== 'mythic' || p.cards.includes(m.id) || !this.meetsRequirements(p, m)) continue;
+      p.cards.push(m.id);
+      this.mythics.push({ player: p.id, card: m.id });
+    }
+  }
+
   pick(p, index) {
     if (this.phase !== 'pick' || !p.offers || !Number.isInteger(index) || !p.offers[index]) return false;
     p.cards.push(p.offers[index]);
     p.offers = null;
+    this.awardMythics(p);
     this.rebuildStats(p);
     this.dirty = true;
     return true;
@@ -229,19 +266,21 @@ export class Game {
   }
 
   control(p, bits, aim) {
+    if (p.frozenT > 0) bits = 0;
     p.bits = bits;
     p.aim = aim;
-    stepPlayer(p, bits, p.stats, this.solids, this.fans);
+    stepPlayer(p, bits, p.stats, this.solids, this.fans, this.pitY);
     if (p.crushed && p.hazardT <= 0) {
       p.hazardT = 0.5;
       this.fxAdd({ k: 'hurt', x: p.x, y: p.y, i: p.id, d: this.rules.crushDamage });
       this.damage(p, this.rules.crushDamage, null, { pierceShield: true });
       if (!p.alive) return;
     }
-    if (p.fell) {
-      this.fxAdd({ k: 'pit', x: p.x });
-      if (p.shieldT > 0) this.fxAdd({ k: 'reflect', x: p.x, y: WORLD.h, i: p.id });   // blocked: free ride up
-      this.damage(p, this.rules.pitDamage);
+    if (p.fell && p.pitT <= 0) {
+      p.pitT = 0.3;
+      this.fxAdd({ k: 'pit', x: p.x, y: this.pitY });
+      if (p.shieldT > 0) this.fxAdd({ k: 'reflect', x: p.x, y: this.pitY, i: p.id });   // blocked: free ride up
+      this.damage(p, this.rules.pitDamage, null, { pierceShield: pitIsFull(this.pitY) });   // no more hiding at the very end
       if (!p.alive) return;
     }
     const wantShield = !!(bits & BTN.SHIELD);
@@ -296,13 +335,16 @@ export class Game {
   }
 
   simulate(dt) {
-    if (this.phase === 'fight') this.fightT += dt;
     this.moveWorld();
     for (const p of this.players) {
       if (!p.alive) { p.ack = p.queue.at(-1)?.seq ?? p.ack; p.queue.length = 0; continue; }
       const s = p.stats;
       p.fireCd = Math.max(0, p.fireCd - dt);
       p.hazardT = Math.max(0, p.hazardT - dt);
+      p.sunT = Math.max(0, p.sunT - dt);
+      p.parryT = Math.max(0, p.parryT - dt);
+      p.thawT = Math.max(0, p.thawT - dt);
+      p.pitT = Math.max(0, p.pitT - dt);
       p.shieldT = Math.max(0, p.shieldT - dt);
       p.shieldCd = Math.max(0, p.shieldCd - dt);
       p.sinceShot += dt;
@@ -315,7 +357,7 @@ export class Game {
       if (p.ammo < s.ammo && p.sinceShot >= s.reloadTime) p.ammo = s.ammo;
       this.consumeInputs(p);
       if (!p.alive) continue;
-      if (p.burstLeft > 0 && (p.burstT -= dt) <= 0) {
+      if (p.burstLeft > 0 && !p.frozenT && (p.burstT -= dt) <= 0) {
         p.burstLeft--;
         p.burstT = 0.07;
         this.shoot(p);
@@ -328,19 +370,62 @@ export class Game {
         if (!p.alive) break;
       }
       p.dots = p.dots.filter((d) => d.t > 0);
-      if (p.alive && this.phase === 'fight' && this.fightT > this.rules.suddenDeathAfter) {
-        this.damage(p, 8 * dt, null, { pierceShield: true, quiet: true });
-      }
     }
     this.touchHazards();
     for (const b of [...this.bullets]) this.stepBullet(b, dt);
+    this.stepZones(dt);
     this.bullets = this.bullets.filter((b) => !b.dead);
+  }
+
+  // ---------- zones: things cards leave in the world ----------
+
+  /**
+   * { type, owner, x, y, r, t, on, onTick, onEnd }. `t` is seconds to live and
+   * onEnd runs when it reaches 0. `on` is a solid's index: the zone rides along.
+   * Set `dead` to remove a zone without running onEnd.
+   */
+  addZone(z) {
+    if (this.zones.length >= MAX_ZONES) return null;
+    const zone = { id: this.nextId++, r: 10, t: 1, dead: false, ...z };
+    if (!(zone.on >= 0)) zone.on = -1;
+    zone.base = this.solids[zone.on];
+    this.zones.push(zone);
+    return zone;
+  }
+
+  stepZones(dt) {
+    for (const z of [...this.zones]) {
+      if (z.dead) continue;
+      if (z.base) {
+        const now = this.solids[z.on];
+        if (now.gone) { z.dead = true; continue; }
+        Object.assign(z, carry(z, z.base, now));
+        z.base = now;
+      }
+      z.t -= dt;
+      try {
+        z.onTick?.({ game: this, zone: z, dt });
+        if (z.t <= 0 && !z.dead) { z.dead = true; z.onEnd?.({ game: this, zone: z }); }
+      } catch (e) { z.dead = true; this.modError(`zone ${z.type}`, e); }
+    }
+    this.zones = this.zones.filter((z) => !z.dead);
+  }
+
+  /** Lock a player in ice. They cannot be refrozen until 3s after thawing. */
+  freeze(p, seconds) {
+    if (!p.alive || p.thawT > 0 || p.frozenT > 0 || p.sunT > 0) return false;
+    p.frozenT = seconds;
+    p.thawT = seconds + 3;
+    p.burstLeft = 0;
+    this.fxAdd({ k: 'freeze', x: p.x, y: p.y, i: p.id });
+    return true;
   }
 
   // ---------- moving map parts ----------
 
   moveWorld() {
     this.roundTick++;
+    this.pitY = pitAt(this.roundTick, this.rules.suddenDeathAfter);
     this.solids = solidsAt(this.map, this.roundTick, this.broke);
     this.map.hanging.forEach((h, i) => {
       const n = this.map.solids.length + this.map.movers.length + i;
@@ -385,17 +470,16 @@ export class Game {
   hurtChains(amount, x, y, reach) {
     let any = false;
     this.map.hanging.forEach((h, i) => {
-      const slab = this.solids[this.map.solids.length + this.map.movers.length + i];
       h.chains.forEach((_, c) => {
         if (this.chains[i][c] <= 0) return;
-        const l = chainLine(h, c, slab), dx = l.bx - l.ax, dy = l.by - l.ay;
+        const l = chainLine(this.map, i, c, this.solids), dx = l.bx - l.ax, dy = l.by - l.ay;
         const f = clamp(((x - l.ax) * dx + (y - l.ay) * dy) / (dx * dx + dy * dy || 1), 0, 1);
         if (Math.hypot(l.ax + dx * f - x, l.ay + dy * f - y) >= reach) return;
         any = true;
         this.chains[i][c] = Math.max(0, this.chains[i][c] - amount);
         if (this.chains[i][c] === 0) {
           this.broke[i][c] = this.roundTick;
-          this.fxAdd({ k: 'snap', x: l.bx, y: l.by, x2: Math.round(l.ax), y2: l.ay });
+          this.fxAdd({ k: 'snap', x: l.bx, y: l.by, x2: Math.round(l.ax), y2: Math.round(l.ay) });
         }
       });
     });
@@ -442,6 +526,7 @@ export class Game {
       growth: s.growth, lifesteal: s.lifesteal, poison: s.poison, poisonLeech: s.poisonLeech, tag: opts.tag, slow: s.slow, knockback: s.knockback,
       range: opts.range ?? s.range, travelled: 0,
       hooks: p.hooks, age: 0, dead: false, armed: false, ownerSafe: false,
+      ghost: s.ghost, breakAt: s.shieldBreak, caged: false, wall: -1,
     };
     this.bullets.push(b);
     return b;
@@ -467,11 +552,17 @@ export class Game {
     const tr = Math.min(b.r, 8);   // big bullets still fit through gaps
     for (let i = 0; i < steps && !b.dead; i++) {
       b.x += b.vx * h;
-      let wall = this.solidAt(b.x, b.y, tr);
-      if (wall && this.ricochet(b, wall, 'vx', h, tr)) { this.bounce(b); if (b.dead) return; }
+      const ghost = b.age < b.ghost;
+      let wall = !ghost && this.solidAt(b.x, b.y, tr);
+      if (wall && this.ricochet(b, wall, 'vx', h, tr)) { b.wall = this.solids.indexOf(wall); this.bounce(b); if (b.dead) return; }
       b.y += b.vy * h;
-      wall = this.solidAt(b.x, b.y, tr);
-      if (wall && this.ricochet(b, wall, 'vy', h, tr)) { this.bounce(b); if (b.dead) return; }
+      wall = !ghost && this.solidAt(b.x, b.y, tr);
+      if (wall && this.ricochet(b, wall, 'vy', h, tr)) { b.wall = this.solids.indexOf(wall); this.bounce(b); if (b.dead) return; }
+      if (b.caged) {
+        if (b.x < tr ? b.vx < 0 : b.x > WORLD.w - tr && b.vx > 0) { b.vx *= -1; this.bounce(b); }
+        if (b.y < tr ? b.vy < 0 : b.y > this.pitY - tr && b.vy > 0) { b.vy *= -1; this.bounce(b); }
+        if (b.dead) return;
+      }
       this.hitPlayers(b);
       if (!b.dead && this.hurtChains(this.bulletDamage(b), b.x, b.y, b.r + 5)) {
         this.fxAdd({ k: 'chain', x: b.x, y: b.y });
@@ -519,10 +610,15 @@ export class Game {
   killBullet(b, except) {
     if (b.dead) return;
     b.dead = true;
-    if (b.explosion) this.blast(b.x, b.y, b.explosion, this.bulletDamage(b) * 0.7, this.player(b.owner), { except });
+    if (b.explosion) this.blast(b.x, b.y, this.blastRadius(b), this.bulletDamage(b) * 0.7, this.player(b.owner), { except });
   }
 
   bulletDamage(b) { return b.damage * (1 + b.growth * b.age); }
+
+  /** Blast area follows the shot's damage: a basic shot gives `size`, four times the damage doubles it. */
+  blastRadius(b, size = b.explosion) {
+    return Math.min(320, size * clamp(Math.sqrt(this.bulletDamage(b) / this.reg.baseStats.damage), 0.5, 2.5));
+  }
 
   steer(b, dt) {
     let best = null, bestD = 650;
@@ -549,21 +645,28 @@ export class Game {
         if (!b.armed) { b.armed = dist > p.stats.size + p.stats.shieldRadius + b.r + 4; continue; }
         if (b.ownerSafe || !this.rules.friendlyFire) continue;
       }
-      if (p.shieldT > 0) {
+      const breaks = b.breakAt > 0 && b.age >= b.breakAt;
+      if (p.shieldT > 0 && !breaks) {
         if (dist < p.stats.size + p.stats.shieldRadius + b.r) { this.reflect(b, p); return; }
       } else if (dist < p.stats.size + b.r) {
+        if (p.stats.autoParry && p.parryT <= 0 && !p.frozenT && !breaks) {
+          p.parryT = p.stats.autoParry;
+          this.reflect(b, p);
+          return;
+        }
         const attacker = this.player(b.owner);
-        const dmg = this.bulletDamage(b);
+        const blocked = p.shieldT > 0, wasSlowed = p.slowT > 0;
+        const dmg = this.bulletDamage(b) * (blocked ? 0.5 : 1);
         const speed = Math.hypot(b.vx, b.vy) || 1;
-        const push = Math.min(900, 130 + dmg * 4) * b.knockback;
+        const push = Math.min(900, 130 + dmg * 4) * b.knockback / (1 + p.stats.poise);
         p.vx += b.vx / speed * push;
-        p.vy += b.vy / speed * push * 0.6 - 60 * b.knockback;
+        p.vy += b.vy / speed * push * 0.6 - 60 * b.knockback / (1 + p.stats.poise);
         if (b.slow) { p.slowT = 1.5; p.slowAmt = b.slow; }
         if (b.poison) p.dots.push({ dps: dmg * b.poison / POISON_TIME, t: POISON_TIME, by: b.owner, leech: b.poisonLeech });
         this.fxAdd({ k: 'hit', x: b.x, y: b.y, i: p.id, a: Math.atan2(b.vy, b.vx), d: Math.round(dmg) });
         this.killBullet(b, p);
-        this.damage(p, dmg, attacker, { lifesteal: b.lifesteal });
-        this.run(b.hooks, 'onHit', { player: attacker, victim: p, bullet: b, damage: dmg });
+        this.damage(p, dmg, attacker, { lifesteal: b.lifesteal, pierceShield: blocked });
+        this.run(b.hooks, 'onHit', { player: attacker, victim: p, bullet: b, damage: dmg, wasSlowed });
         return;
       }
     }
@@ -603,7 +706,7 @@ export class Game {
 
   damage(p, amount, attacker = null, { pierceShield = false, quiet = false, lifesteal = 0 } = {}) {
     if (!p.alive || this.phase !== 'fight' || !(amount > 0)) return 0;
-    if (p.shieldT > 0 && !pierceShield) return 0;
+    if (p.sunT > 0 || (p.shieldT > 0 && !pierceShield)) return 0;
     const dealt = Math.min(p.hp, amount);
     p.hp -= amount;
     if (attacker?.alive && attacker !== p && lifesteal) this.heal(attacker, dealt * lifesteal);
@@ -633,18 +736,19 @@ export class Game {
   }
 
   /** Hurts and pushes everyone in range except `owner` (and `except`). */
-  blast(x, y, radius, dmg, owner, { knock = 1, except } = {}) {
+  blast(x, y, radius, dmg, owner, { knock = 1, except, echo = false } = {}) {
     this.fxAdd({ k: 'boom', x, y, r: radius, i: owner?.id });
     this.hurtChains(dmg, x, y, radius);
     for (const p of this.players) {
       if (!p.alive || p === owner || p === except) continue;
       const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy);
       if (d > radius + p.stats.size || p.shieldT > 0) continue;
-      const f = 1 - 0.6 * clamp(d / radius, 0, 1);
-      p.vx += (dx / (d || 1)) * 380 * knock * f;
-      p.vy += (dy / (d || 1)) * 300 * knock * f - 120 * knock;
+      const f = 1 - 0.6 * clamp(d / radius, 0, 1), k = knock / (1 + p.stats.poise);
+      p.vx += (dx / (d || 1)) * 380 * k * f;
+      p.vy += (dy / (d || 1)) * 300 * k * f - 120 * k;
       this.damage(p, dmg * f, owner);
     }
+    if (owner && !echo) this.run(owner.hooks, 'onBlast', { player: owner, x, y, radius, damage: dmg });
   }
 
   /** Trade places, unless either player would end up inside a wall. */
@@ -664,11 +768,12 @@ export class Game {
     const r = p.stats.size, from = { x: p.x, y: p.y };
     for (let d = distance; d > 0; d -= 10) {
       const x = clamp(from.x + Math.cos(angle) * d, r, WORLD.w - r);
-      const y = Math.min(from.y + Math.sin(angle) * d, WORLD.h - r);
+      const y = Math.min(from.y + Math.sin(angle) * d, this.pitY - r);
       if (this.solids.some((s) => boxHits(x, y, r, s))) continue;
       p.on = -1; p.x = x; p.y = y; p.vy = Math.min(p.vy, 0);
       break;
     }
+    p.blinkFrom = from;
     this.fxAdd({ k: 'blink', x: from.x, y: from.y, i: p.id });
   }
 
@@ -684,15 +789,17 @@ export class Game {
     return {
       t: 'snap', k: this.tickNo, ph: this.phase, T: round1(this.phaseT),
       rt: this.roundTick, br: this.broke, ch: this.chains.map((c) => c.map((hp) => Math.ceil(hp))),
-      sd: this.phase === 'fight' && this.fightT > this.rules.suddenDeathAfter ? 1 : 0,
+      sd: this.phase === 'fight' && this.pitY < WORLD.h ? 1 : 0,
       p: this.players.filter((p) => p.active).map((p) => ({
         i: p.id, x: round1(p.x), y: round1(p.y), vx: Math.round(p.vx), vy: Math.round(p.vy),
         h: round1(p.hp), a: Math.round(p.aim * 100) / 100, al: p.alive ? 1 : 0,
         s: p.shieldT > 0 ? 1 : 0, c: Math.round(p.shieldCd / p.stats.shieldCooldown * 100) / 100,
         m: p.ammo, r: p.ammo < p.stats.ammo ? Math.min(1, Math.round(p.sinceShot / p.stats.reloadTime * 100) / 100) : 1,
-        on: p.on, fx: (p.dots.length ? 1 : 0) | (p.slowT > 0 ? 2 : 0),
+        on: p.on, fx: (p.dots.length ? 1 : 0) | (p.slowT > 0 ? 2 : 0) | (p.frozenT > 0 ? 4 : 0) | (p.sunT > 0 ? 8 : 0),
       })),
       b: this.bullets.map((b) => [b.id, round1(b.x), round1(b.y), Math.round(b.vx), Math.round(b.vy), Math.round(b.r), b.color]),
+      // Orbiting hornets are sent as an angle and an owner so they stay glued to them.
+      z: this.zones.map((z) => z.type === 'bee' ? ['bee', round1(z.angle), z.owner] : [z.type, Math.round(z.x), Math.round(z.y), Math.round(z.r), Math.round(z.t * 100) / 100, this.player(z.owner)?.color]),
       fx: this.fx,
     };
   }
@@ -703,8 +810,8 @@ export class Game {
   state() {
     return {
       t: 'state', phase: this.phase, round: this.roundNo, winner: this.lastWinner,
-      toWin: this.rules.roundsToWin,
-      map: this.map,
+      toWin: this.rules.roundsToWin, pitAfter: this.rules.suddenDeathAfter,
+      map: this.map, mythics: this.mythics,
       players: this.players.map((p) => ({
         id: p.id, name: p.name, bot: p.bot, color: p.color, wins: p.wins, cards: p.cards,
         picking: !!p.offers, active: p.active, stats: p.stats,

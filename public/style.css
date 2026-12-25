@@ -60,6 +60,7 @@ button:disabled { opacity: .45; cursor: default; }
 .card.combo { border-color: var(--r); }
 .card .builds { color: #ff8fc0; font-size: 12px; display: flex; align-items: center; gap: 6px; }
 .card .builds::before { content: ''; width: 7px; height: 7px; background: currentColor; transform: rotate(45deg); }
+.mythic-name, .card .builds.mythic-name { color: #ffcf5c; }
 .card .needs { color: var(--r); font-size: 13px; }
 @media (max-width: 720px) { .card { width: min(100%, 340px); min-height: 0; } #picks { justify-content: flex-start; } }
 @media (prefers-reduced-motion: reduce) { .card { transition: none; } }

@@ -68,6 +68,7 @@ export default function (api) {
       // An ordinary jump lands at about 800, so this needs a fast fall or a long drop.
       if (player.fallSpeed > 950 && player.on >= 0) {
         game.blast(player.x, player.y + player.stats.size, 170, 28, player, { knock: 2 });
+        game.run(player.hooks, 'onSlam', { player });
       }
       player.fallSpeed = player.vy;
     } } });

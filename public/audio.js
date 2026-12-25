@@ -1,8 +1,10 @@
 // Tiny synth, so there are no sound files to ship.
+import { startMusic, setAudible } from './music.js';
+
 let ctx = null;
 export let muted = localStorage.getItem('muted') === '1';
-export function toggleMute() { muted = !muted; localStorage.setItem('muted', muted ? '1' : '0'); return muted; }
-export function unlock() { ctx ??= new AudioContext(); if (ctx.state === 'suspended') ctx.resume(); }
+export function toggleMute() { muted = !muted; localStorage.setItem('muted', muted ? '1' : '0'); setAudible(!muted); return muted; }
+export function unlock() { ctx ??= new AudioContext(); if (ctx.state === 'suspended') ctx.resume(); startMusic(ctx, muted); }
 
 function tone(type, from, to, time, vol) {
   const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime;
@@ -41,6 +43,9 @@ const SOUNDS = {
   chain: () => { tone('square', 1900, 1200, 0.05, 0.05); noise(0.05, 0.06, 5000); },
   snap: () => { tone('square', 1500, 200, 0.18, 0.09); noise(0.15, 0.16, 4000); },
   slam: (e) => { const v = Math.min(1, e.d / 900); noise(0.35, 0.34 * v, 500); tone('sine', 95, 35, 0.3, 0.32 * v); },
+  freeze: () => { tone('sine', 1800, 500, 0.35, 0.14); noise(0.3, 0.1, 6000); },
+  beam: () => { noise(0.4, 0.3, 3000); tone('sawtooth', 900, 60, 0.4, 0.16); },
+  mythic: () => [0, 4, 7, 12, 16].forEach((n, i) => setTimeout(() => tone('triangle', 220 * 2 ** (n / 12), 224 * 2 ** (n / 12), 0.9, 0.14), i * 110)),
   heal: () => tone('sine', 520, 780, 0.18, 0.08),
   revive: () => tone('triangle', 300, 1200, 0.45, 0.16),
   blink: () => tone('sine', 1300, 300, 0.14, 0.1),

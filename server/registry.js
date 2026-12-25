@@ -4,6 +4,8 @@ import path from 'node:path';
 import { normalizeMap } from '../shared/world.js';
 import { BASE_STATS, RULES, RARITY_WEIGHT } from '../content/base.js';
 import builtinCards from '../content/cards.js';
+import builtinExtras from '../content/extras.js';
+import builtinMythics from '../content/mythics.js';
 import builtinCombos from '../content/combos.js';
 import builtinWacky from '../content/wacky.js';
 import builtinMaps from '../content/maps.js';
@@ -24,8 +26,9 @@ export function createRegistry() {
     card(c) {
       if (!c.id || !c.name || typeof c.apply !== 'function') throw new Error('a card needs id, name and apply(stats)');
       const rarity = c.rarity ?? (c.requires?.length ? 'combo' : 'common');
-      if (!RARITY_WEIGHT[rarity]) throw new Error(`card "${c.id}": unknown rarity "${rarity}"`);
+      if (!(rarity in RARITY_WEIGHT)) throw new Error(`card "${c.id}": unknown rarity "${rarity}"`);
       if (c.requires && !Array.isArray(c.requires)) throw new Error(`card "${c.id}": requires must be a list of card ids`);
+      if (rarity === 'mythic' && !c.requires?.length) throw new Error(`card "${c.id}": a mythic needs requires`);
       reg.cards.set(c.id, { desc: '', stats: [], hooks: {}, requires: [], ...c, rarity });
     },
     removeCard(id) { reg.cards.delete(id); },
@@ -37,7 +40,9 @@ export function createRegistry() {
 
   builtinCards(reg.api);
   builtinWacky(reg.api);
+  builtinExtras(reg.api);
   builtinCombos(reg.api);
+  builtinMythics(reg.api);
   builtinMaps(reg.api);
   return reg;
 }

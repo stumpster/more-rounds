@@ -3,7 +3,8 @@
 //
 // solids   [x, y, width, height]                       never move
 // movers   { x, y, w, h, to: [x, y], seconds, phase }  mode: 'piston' slams instead of gliding
-// hanging  { x, y, w, h, chainHp }                     swings when a chain is shot out, falls when all are
+// hanging  { x, y, w, h, chainHp, on }                 `on`: index of the platform it hangs from;
+//                                                      swings when a chain is shot out, falls when all are
 // hazards  { type: 'saw' | 'ball' | 'bumper' | 'spikes' | 'fan', ... }
 
 const W = 1600;
@@ -13,6 +14,7 @@ const mirror = (list) => list.flatMap(([x, y, w, h]) => [[x, y, w, h], [W - x - 
 const flip = (list) => list.flatMap((o) => {
   const w = o.w ?? 0, m = { ...o, x: W - o.x - w };
   if (o.to) m.to = [W - o.to[0] - w, o.to[1]];
+  if (o.on !== undefined) m.on = o.on + 1;   // the parent's mirror image follows it in the list
   if (o.blow) m.blow = [-o.blow[0], o.blow[1]];
   return [o, m];
 });
@@ -82,4 +84,15 @@ export default function (api) {
     hanging: [...flip([{ x: 420, y: 570, w: 200, h: 24, chainHp: 70 }]), { x: 700, y: 450, w: 200, h: 24 }],
     hazards: [{ type: 'spikes', x: 480, y: 822, w: 640 }],
     spawns: pairs([[200, 650], [520, 530], [750, 410]]) });
+
+  // No ground at all. Cut the wrong chain and everything below goes with it.
+  api.map({ id: 'chandelier', name: 'The Chandelier', hue: 255,
+    hanging: [
+      ...flip([{ x: 130, y: 330, w: 300, h: 24, chainHp: 135 }, { x: 465, y: 440, w: 150, h: 24 }]),   // 0-3
+      { x: 640, y: 310, w: 320, h: 24, chainHp: 135 },                                                // 4
+      ...flip([{ x: 170, y: 560, w: 220, h: 24, on: 0 }, { x: 475, y: 660, w: 130, h: 24, on: 2 }]),   // 5-8
+      { x: 680, y: 510, w: 240, h: 24, on: 4 },                                                       // 9
+      { x: 710, y: 710, w: 180, h: 24, on: 9 },                                                       // 10
+    ],
+    spawns: pairs([[210, 290], [250, 520], [710, 270]]) });
 }

@@ -2,8 +2,11 @@
 // break, so motion after a break is always the same and can be worked out once
 // and replayed. It uses only + - * / and sqrt, which every JS engine rounds
 // identically, so server and browsers get the same swing to the last bit.
+//
+// A platform can hang from another (`on`). It follows its parent around, but its
+// weight does not pull back on the parent.
 
-import { TICK, WORLD } from './physics.js';
+import { TICK, WORLD, toWorld } from './physics.js';
 
 const SUB = 8;                 // solver steps per tick
 const H = TICK / SUB;
@@ -52,8 +55,8 @@ function touch(b, hw, hh, solids, out) {
   return out;
 }
 
-/** One game tick. `rope` is { x, y, length, lx, ly } or null when falling free. */
-function advance(prev, h, rope, solids) {
+/** One game tick. Each rope is { from, to, length, lx, ly }: its anchor moves from -> to. */
+function advance(prev, h, ropes, solids) {
   const b = { ...prev, impact: 0 };
   const hw = h.w / 2, hh = h.h / 2, inertia = (h.w * h.w + h.h * h.h) / 12;
   for (let i = 0; i < SUB; i++) {
@@ -72,9 +75,12 @@ function advance(prev, h, rope, solids) {
       if (speed > b.impact) { b.impact = speed; b.hitX = b.x + rx; b.hitY = b.y + ry; }
       nudge(b, inertia, rx, ry, nx, ny, depth / hits.length);
     }
-    if (rope) {
+    const f = (i + 1) / SUB;
+    for (let k = ropes.length > 1 ? ropes.length * 2 : ropes.length; k > 0; k--) {
+      const rope = ropes[k % ropes.length];
+      const ax = rope.from.x + (rope.to.x - rope.from.x) * f, ay = rope.from.y + (rope.to.y - rope.from.y) * f;
       const rx = rope.lx * b.c - rope.ly * b.s, ry = rope.lx * b.s + rope.ly * b.c;
-      const dx = b.x + rx - rope.x, dy = b.y + ry - rope.y, d = Math.sqrt(dx * dx + dy * dy);
+      const dx = b.x + rx - ax, dy = b.y + ry - ay, d = Math.sqrt(dx * dx + dy * dy);
       if (d > rope.length) nudge(b, inertia, rx, ry, -dx / d, -dy / d, d - rope.length);   // a chain only pulls
     }
     b.vx = (b.x - x) / H;
@@ -99,61 +105,118 @@ function advance(prev, h, rope, solids) {
   return b;
 }
 
-/** A motion worked out tick by tick on demand, until it settles. */
+const restPose = (h) => ({ x: h.x + h.w / 2, y: h.y + h.h / 2, c: 1, s: 0, vx: 0, vy: 0, spin: 0, impact: 0 });
+
+/** The tick platform i starts moving: down to its last chain, or its parent moves. */
+function startOf(map, i, broke) {
+  const h = map.hanging[i], n = h.chains.length;
+  const cut = broke[i].filter((t) => t >= 0).sort((a, b) => a - b);
+  const own = n > 1 && cut.length >= n - 1 ? cut[n - 2] : cut.length === n ? cut[n - 1] : Infinity;
+  return h.on === undefined ? own : Math.min(own, startOf(map, h.on, broke));
+}
+
+/** Every break that affects platform i: its own chains, then those further up. */
+const history = (map, i, broke) => {
+  const out = [];
+  for (let k = i; k !== undefined; k = map.hanging[k].on) out.push(...broke[k]);
+  return out;
+};
+
+/** Where chain c of platform i is attached at a whole tick. */
+function anchorAt(map, i, c, tick, broke) {
+  const h = map.hanging[i], x = h.x + h.chains[c];
+  if (h.on === undefined) return { x, y: h.top };
+  const up = map.hanging[h.on], p = poseAt(map, h.on, tick, broke), lx = x - (up.x + up.w / 2), ly = up.h / 2;
+  return { x: p.x + lx * p.c - ly * p.s, y: p.y + lx * p.s + ly * p.c };
+}
+
+/** One platform's motion for one set of breaks, worked out tick by tick on demand. */
 class Motion {
-  constructor(start, h, rope, solids) {
-    this.frames = [start];
-    this.next = (f) => advance(f, h, rope, solids);
+  constructor(map, i, broke, start, past) {
+    Object.assign(this, { map, i, start, past, broke: broke.map((b) => b.slice()) });
+    this.frames = [restPose(map.hanging[i])];
+    this.lastBreak = Math.max(...past);
     this.still = 0;
     this.done = false;
   }
-  at(n) {
-    while (!this.done && this.frames.length <= n) {
-      const f = this.next(this.frames[this.frames.length - 1]);
-      this.still = Math.abs(f.vx) + Math.abs(f.vy) < 6 && Math.abs(f.spin) < 0.02 ? this.still + 1 : 0;
-      this.done = this.still > 40 || f.y > WORLD.h + 500 || this.frames.length >= MAX_TICKS;
-      if (this.done) Object.assign(f, { vx: 0, vy: 0, spin: 0, impact: 0 });
-      this.frames.push(f);
-    }
-    return this.frames[Math.min(n, this.frames.length - 1)];
+
+  /** Reuse another motion's frames up to the tick where the two histories part. */
+  inherit(other) {
+    const until = this.sharedUntil(other) - this.start;
+    this.frames = other.frames.slice(0, until + 1);
+    if (other.done) while (this.frames.length <= until) this.frames.push(this.frames[this.frames.length - 1]);
   }
+  sharedUntil(other) {
+    if (other.start !== this.start) return -1;
+    let t = Infinity;
+    this.past.forEach((a, k) => {
+      const b = other.past[k];
+      if (a !== b) t = Math.min(t, a < 0 ? b : b < 0 ? a : Math.min(a, b));
+    });
+    return t;
+  }
+
+  at(tick) {
+    const { map, i, broke, frames, start } = this, h = map.hanging[i];
+    while (!this.done && frames.length <= tick - start) {
+      const now = start + frames.length - 1;
+      const ropes = [];
+      h.chains.forEach((off, c) => {
+        if (broke[i][c] >= 0 && broke[i][c] <= now) return;
+        ropes.push({ from: anchorAt(map, i, c, now, broke), to: anchorAt(map, i, c, now + 1, broke),
+          length: h.y - h.top, lx: off - h.w / 2, ly: -h.h / 2 });
+      });
+      const f = advance(frames[frames.length - 1], h, ropes, map.solids);
+      this.still = Math.abs(f.vx) + Math.abs(f.vy) < 6 && Math.abs(f.spin) < 0.02 ? this.still + 1 : 0;
+      // Settle only when nothing above is still moving and no known break lies ahead.
+      this.done = now > this.lastBreak && (f.y > WORLD.h + 500 ||
+        ((this.still > 40 || now - this.lastBreak > MAX_TICKS) && (h.on === undefined || motionOf(map, h.on, broke)?.endedBy(now) !== false)));
+      if (this.done) Object.assign(f, { vx: 0, vy: 0, spin: 0, impact: 0 });
+      frames.push(f);
+    }
+    return frames[Math.min(tick - start, frames.length - 1)];
+  }
+  endedBy(tick) { return this.done && this.start + this.frames.length - 1 <= tick; }
 }
 
-const cache = new WeakMap();   // hanging platform -> its motions
-function motion(h, key, make) {
+const cache = new WeakMap();   // hanging platform -> its recent motions
+function motionOf(map, i, broke) {
+  const start = startOf(map, i, broke);
+  if (start === Infinity) return null;
+  const h = map.hanging[i], past = history(map, i, broke), key = past.join();
   let all = cache.get(h);
   if (!all) cache.set(h, all = new Map());
   let m = all.get(key);
   if (!m) {
-    if (all.size > 24) all.clear();
-    all.set(key, m = make());
+    m = new Motion(map, i, broke, start, past);
+    let best = null, shared = start;
+    for (const o of all.values()) {
+      const t = m.sharedUntil(o);
+      if (t > shared && t < Infinity) { best = o; shared = t; }
+    }
+    if (best) {
+      best.at(shared);
+      m.inherit(best);
+    }
+    if (all.size >= 16) all.delete(all.keys().next().value);
+    all.set(key, m);
   }
   return m;
 }
 
-/** Pose at a whole tick. `breaks[c]` is the tick chain c snapped, or -1. */
-function poseAt(h, tick, breaks, solids) {
-  const rest = { x: h.x + h.w / 2, y: h.y + h.h / 2, c: 1, s: 0, vx: 0, vy: 0, spin: 0, impact: 0 };
-  const n = h.chains.length;
-  const order = h.chains.map((_, i) => i).filter((i) => breaks[i] >= 0).sort((a, b) => breaks[a] - breaks[b]);
-  const loose = order.length === n ? breaks[order[n - 1]] : Infinity;             // last chain gone
-  const single = n > 1 && order.length >= n - 1 ? breaks[order[n - 2]] : Infinity; // down to one chain
-  if (tick <= Math.min(loose, single)) return rest;
-  if (single >= loose) return motion(h, 'drop', () => new Motion(rest, h, null, solids)).at(tick - loose);
-
-  const last = h.chains.findIndex((_, i) => !order.slice(0, n - 1).includes(i));
-  const swing = motion(h, `${last}`, () => new Motion(rest, h,
-    { x: h.x + h.chains[last], y: h.top, length: h.y - h.top, lx: h.chains[last] - h.w / 2, ly: -h.h / 2 }, solids));
-  if (tick <= loose) return swing.at(tick - single);
-  return motion(h, `${last}:${loose - single}`, () => new Motion(swing.at(loose - single), h, null, solids)).at(tick - loose);
+/** Pose at a whole tick. `broke[i][c]` is the tick chain c of platform i snapped, or -1. */
+function poseAt(map, i, tick, broke) {
+  const m = motionOf(map, i, broke);
+  return m && tick > m.start ? m.at(tick) : restPose(map.hanging[i]);
 }
 
 /** The platform as a solid at any time, whole tick or in between. */
-export function slabAt(h, tick, breaks, solids) {
+export function slabAt(map, i, tick, broke) {
+  const h = map.hanging[i];
   const t0 = Math.floor(tick), f = tick - t0;
-  let p = poseAt(h, t0, breaks, solids);
+  let p = poseAt(map, i, t0, broke);
   if (f > 0) {
-    const q = poseAt(h, t0 + 1, breaks, solids), mix = (k) => p[k] + (q[k] - p[k]) * f;
+    const q = poseAt(map, i, t0 + 1, broke), mix = (k) => p[k] + (q[k] - p[k]) * f;
     const c = mix('c'), s = mix('s'), n = Math.sqrt(c * c + s * s) || 1;
     p = { x: mix('x'), y: mix('y'), c: c / n, s: s / n, vx: mix('vx'), vy: mix('vy'), spin: mix('spin'), impact: 0 };
   }
@@ -166,8 +229,11 @@ export function slabAt(h, tick, breaks, solids) {
   };
 }
 
-/** Chain c as a line from its anchor to the platform. */
-export function chainLine(h, c, slab) {
-  const lx = h.chains[c] - h.w / 2, ly = -h.h / 2;
-  return { ax: h.x + h.chains[c], ay: h.top, bx: slab.cx + lx * slab.c - ly * slab.s, by: slab.cy + lx * slab.s + ly * slab.c };
+/** Chain c of hanging platform i as a line from its anchor, using this tick's `solids`. */
+export function chainLine(map, i, c, solids) {
+  const first = map.solids.length + map.movers.length, h = map.hanging[i];
+  const end = toWorld(solids[first + i], { x: h.chains[c] - h.w / 2, y: -h.h / 2 });
+  if (h.on === undefined) return { ax: h.x + h.chains[c], ay: h.top, bx: end.x, by: end.y };
+  const up = map.hanging[h.on], a = toWorld(solids[first + h.on], { x: h.x + h.chains[c] - (up.x + up.w / 2), y: up.h / 2 });
+  return { ax: a.x, ay: a.y, bx: end.x, by: end.y };
 }
