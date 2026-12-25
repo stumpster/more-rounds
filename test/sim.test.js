@@ -6,12 +6,15 @@ import { chainLine } from '../shared/slab.js';
 import { normalizeMap, solidsAt, hazardAt, pitAt } from '../shared/world.js';
 globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { tension } = await import('../public/music.js');
+import { STYLES } from '../public/faces.js';
+import { CAST, EYES, MOUTHS } from '../content/cast.js';
 import { markFor } from '../public/marks.js';
 import { fileURLToPath } from 'node:url';
 
 let seed = 7;
 const random = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
 const reg = createRegistry();
+reg.rules.introSeconds = 0;   // tests start straight into round 1; the intro has its own test
 await loadMods(reg, fileURLToPath(new URL('../mods', import.meta.url)));
 assert(reg.cards.has('example:parting-gift'), 'example mod loads');
 
@@ -444,6 +447,56 @@ const tests = {
       assert(at(lastCard, a.cards).ready && at(lastCard, a.cards).mythic, m.id);
       g.phase = 'pick'; a.offers = [lastCard]; g.pick(a, 0); assert(a.cards.includes(m.id));
     }
+  },
+  'faces are varied and drawable; intro runs once and can be skipped'() {
+    assert.deepEqual([EYES, MOUTHS], [STYLES.eyes, STYLES.mouths]); assert.equal(new Set(CAST.map((c) => c[0])).size, CAST.length);
+    const g = new Game(reg, { random }); g.rules.introSeconds = 2; for (let i = 0; i < 6; i++) g.addPlayer(`P${i}`, i > 1);
+    assert.equal(new Set(g.players.map((p) => p.face.eyes)).size, 6); assert.equal(new Set(g.players.map((p) => p.face.mouth)).size, 6);
+    g.start(); assert.equal(g.phase, 'intro'); assert.equal(new Set(g.state().intro.cards.map((c) => c.nick)).size, 6);
+    const y = g.players[2].y; run(g, 700); assert.equal(g.phase, 'intro'); assert.equal(g.players[2].y, y, 'nobody moves'); run(g, 25); assert.equal(g.phase, 'countdown');
+    g.startRound(); assert.equal(g.phase, 'countdown', 'only before round 1');
+    g.toLobby(); g.start(); const [a, b] = g.players; g.skipIntro(a); g.skipIntro(a); assert.equal(g.phase, 'intro'); g.skipIntro(b); assert.equal(g.phase, 'countdown'); assert.equal(g.state().intro, null);
+  },
+  'breakable walls: block, crack, then open for good, and prediction agrees'() {
+    const { g, a, b } = duel(); rig(g, { walls: [{ x: 600, y: 640, w: 30, h: 160, hp: 100 }] });
+    const wall = () => g.solids.at(-1), hit = () => { g.spawnBullet(a, 0, { gravity: 0 }); run(g, 20); };
+    hit(); hit(); assert.equal(g.walls[0], 30); assert.equal(b.hp, 100); assert(!wall().gone);
+    a.x = 560; const mine = copyBody(a); let seq = 0;
+    run(g, 60, (i) => { if (i === 20) g.hurtWall(0, 99); g.queueInput(a, ++seq, BTN.RIGHT, 0); stepPlayer(mine, BTN.RIGHT, a.stats, solidsAt(g.map, g.roundTick + 1, g.broke, i === 20 ? [g.roundTick] : g.smashed, g.pressed)); if (i === 19) assert(Math.abs(a.x - 578) < 1, `held at ${a.x}`); });
+    assert(wall().gone && a.x > 640); assert.deepEqual(copyBody(a), mine);
+    rig(g, { walls: [{ x: 600, y: 640, w: 30, h: 160, hp: 40 }] }); g.blast(540, 700, 100, 50, null); assert.equal(g.walls[0], 0, 'blasts break walls');
+    rig(g, { walls: [{ x: 600, y: 640, w: 30, h: 160 }] }); assert.equal(g.walls[0], 120, 'back next round');
+  },
+  'barrels: shot, chain reaction, shield, falling, pit'() {
+    let d = duel(); rig(d.g, { barrels: [{ x: 700, y: 780 }, { x: 830, y: 780 }] }); d.b.x = 930; run(d.g, 5); assert.equal(d.g.barrels.length, 2); assert.equal(Math.round(d.g.barrels[0].y), 780);
+    d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 20); assert.equal(d.g.barrels.length, 1, 'one at a time'); run(d.g, 12); assert.equal(d.g.barrels.length, 0); assert(d.b.hp < 80 && d.b.hp > 40, `hp ${d.b.hp}`); assert.equal(d.a.hp, 100);
+    d = duel(); rig(d.g, { barrels: [{ x: 460, y: 780 }] }); d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 10); assert(d.a.hp < 100, 'hurts whoever set it off');
+    d = duel(); rig(d.g, { barrels: [{ x: 460, y: 780 }] }); const away = d.g.spawnBullet(d.a, Math.PI, { gravity: 0 }); run(d.g, 5); assert(!away.dead && d.g.barrels.length === 1);
+    d = duel(); rig(d.g, { barrels: [{ x: 460, y: 780 }] }); d.g.raiseShield(d.a); d.g.hurtBarrel(d.g.barrels[0], 99, d.b.id); assert.equal(d.a.hp, 100, 'shield holds');
+    d = duel(); rig(d.g, {}); d.g.addBarrel(800, 650); run(d.g, 60); assert.equal(d.g.barrels.length, 1, 'short drop is safe'); d.g.addBarrel(500, -60); run(d.g, 90); assert.equal(d.g.barrels.filter((o) => o.x === 500).length, 0, 'long drop is not');
+    d = duel(); rig(d.g, { hanging: [{ x: 700, y: 500, w: 200, h: 24 }], barrels: [{ x: 800, y: 480 }] }); run(d.g, 5); d.g.hurtChains(999, 714, 300, 8); run(d.g, 40); assert(!d.g.barrels.length || Math.abs(d.g.barrels[0].x - 800) > 3, 'slides off a tilting platform');
+    d = duel(); d.g.setMap(normalizeMap({ ...flat, solids: [[0, 800, 600, 100]], barrels: [{ x: 900, y: 700 }] })); run(d.g, 90); assert.equal(d.g.barrels.length, 0, 'lost to the pit');
+  },
+  'buttons: move, drop, barrels, cannon'() {
+    const press = (g, p, x) => { p.x = x; p.y = 778; p.on = 0; run(g, 2); };
+    let d = duel(); rig(d.g, { movers: [{ x: 700, y: 700, w: 100, h: 24, to: [700, 400], mode: 'triggered' }], buttons: [{ x: 500, y: 800, does: 'move', target: 0 }] });
+    run(d.g, 200); assert.equal(d.g.solids[1].y, 700, 'waits'); press(d.g, d.a, 520); const at = d.g.pressed[0]; assert(at > 0); assert.equal(d.g.solids[1].y, 700, 'warning first'); run(d.g, 70); assert.equal(d.g.solids[1].y, 400);
+    assert.equal(d.g.pressed[0], at, 'not again while busy'); d.a.x = 100; run(d.g, 200); assert.equal(d.g.solids[1].y, 700, 'comes home'); run(d.g, 300); press(d.g, d.a, 520); assert(d.g.pressed[0] > at, 'works again');
+    d = duel(); rig(d.g, { hanging: [{ x: 700, y: 400, w: 200, h: 24 }], buttons: [{ x: 500, y: 800, does: 'drop', target: 0 }] }); press(d.g, d.a, 520); assert.deepEqual(d.g.chains[0], [0, 0]); run(d.g, 200); assert(d.g.solids[1].cy > 700);
+    d = duel(); rig(d.g, { buttons: [{ x: 500, y: 800, does: 'barrels', at: [1000] }] }); press(d.g, d.a, 520); run(d.g, 100); assert(d.b.hp < 100, 'lands on their head'); assert.equal(d.a.hp, 100);
+    d = duel(full('the-hive')); rig(d.g, { buttons: [{ x: 500, y: 800, does: 'cannon', from: [60, 778], to: [1500, 778] }] }); press(d.g, d.a, 520); run(d.g, 130); assert(d.b.hp < 100 && d.b.hp >= 0); assert.equal(d.a.hp, d.a.stats.maxHp, 'never hits the presser'); assert(!d.g.badMods);
+    for (const bad of [{ does: 'move', target: 0 }, { does: 'drop', target: 3 }, { does: 'barrels' }, { does: 'cannon', from: [1, 2] }, { does: 'dance' }]) assert.throws(() => normalizeMap({ ...flat, solids: [[0, 800, 1600, 100]], buttons: [{ x: 1, y: 800, ...bad }] }), /button 0/);
+  },
+  'map items rest on solid ground and out of the way'() {
+    for (const m of reg.maps.values()) {
+      const s = solidsAt(m, 0), wallsFrom = s.length - m.walls.length;
+      for (const b of m.barrels) { assert(!s.some((o) => boxHits(b.x, b.y, 20, o)), `${m.id} barrel ${b.x} in a wall`); assert(s.some((o) => Math.abs(b.y + 20 - o.y) < 1 && b.x > o.x && b.x < o.x + o.w), `${m.id} barrel ${b.x} floats`);
+        for (const [x, y] of m.spawns) assert(Math.hypot(x - b.x, y - b.y) > 44, `${m.id} barrel ${b.x} on a spawn`); }
+      for (const b of m.buttons) { assert(s.some((o) => o.y === b.y && b.x >= o.x && b.x + b.w <= o.x + o.w), `${m.id} button ${b.x} floats`); assert(!s.some((o) => boxHits(b.x + b.w / 2, b.y - 22, 22, o)), `${m.id} button ${b.x} blocked`);
+        for (const [x, y] of m.spawns) assert(!boxHits(x, b.y - 22 < y ? y : b.y - 22, 22, { x: b.x, y: b.y - 12, w: b.w, h: 12 }) || Math.abs(y - b.y) > 90, `${m.id} button ${b.x} under a spawn`); }
+      m.walls.forEach((w, i) => { assert(!s.some((o, j) => j !== wallsFrom + i && o.x < w.x + w.w && o.x + o.w > w.x && o.y < w.y + w.h && o.y + o.h > w.y), `${m.id} wall ${w.x} overlaps`); assert(s.some((o) => o.y === w.y + w.h && o.x <= w.x && o.x + o.w >= w.x + w.w), `${m.id} wall ${w.x} floats`); });
+    }
+    for (const m of ['courtyard', 'steps', 'tower', 'windworks', 'vault']) assert(reg.maps.get(m).buttons.length, m);
   },
   'hazards: saw and spikes hurt, bumper only bounces, shield blocks damage, fan lifts'() {
     let d = duel(); rig(d.g, { hazards: [{ type: 'saw', x: 380, y: 800 }] }); run(d.g, 2); assert.equal(d.a.hp, 70); assert(d.a.vx > 0);

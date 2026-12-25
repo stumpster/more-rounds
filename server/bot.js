@@ -155,8 +155,18 @@ export function botInput(game, p) {
 
   const flight = dist / s.bulletSpeed;
   const angle = aimArc(foe.x + foe.vx * flight * 0.6 - p.x, foe.y - p.y, s.bulletSpeed, s.bulletGravity);
-  const aim = (angle ?? Math.atan2(-1, toward)) + m.error;
+  let aim = (angle ?? Math.atan2(-1, toward)) + m.error;
   if (angle !== null && m.trigger && dist < reach + foe.stats.size) bits |= BTN.FIRE;
+
+  // Shoot a barrel if it would catch them and not us, or a breakable wall that is in the way.
+  const barrel = game.barrels.find((b) => Math.hypot(b.x - foe.x, b.y - foe.y) < 125 && Math.hypot(b.x - p.x, b.y - p.y) > 200);
+  const wall = game.map.walls.find((w, i) => game.walls[i] > 0 && p.y + r > w.y && p.y - r < w.y + w.h &&
+    (toward > 0 ? w.x >= p.x && w.x - p.x < r + 40 && foe.x > w.x : w.x + w.w <= p.x && p.x - w.x - w.w < r + 40 && foe.x < w.x));
+  if (wall) { aim = toward > 0 ? 0 : Math.PI; bits |= BTN.FIRE; }
+  else if (barrel) {
+    const line = aimArc(barrel.x - p.x, barrel.y - p.y, s.bulletSpeed, s.bulletGravity);
+    if (line !== null) aim = line + m.error * 0.5;
+  }
 
   const danger = p.y > game.pitY - 20 && p.vy > 0 || game.bullets.some((b) => {
     if (b.owner === p.id && (!b.armed || b.ownerSafe)) return false;

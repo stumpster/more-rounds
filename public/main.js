@@ -1,9 +1,11 @@
 import { TICK, BTN, newBody, copyBody, stepPlayer } from '/shared/physics.js';
 import { solidsAt, carry, pitAt } from '/shared/world.js';
-import { draw, effect, clearEffects, screenToWorld } from './render.js';
+import { drawBlob } from './faces.js';
+import { introAt } from './intro.js';
+import { draw, drawTitles, effect, clearEffects, screenToWorld } from './render.js';
 import { play, unlock, toggleMute, muted } from './audio.js';
 import { markFor } from './marks.js';
-import { setLevel, tension, toggleMusic } from './music.js';
+import { setLevel, setTrack, tension, toggleMusic } from './music.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -101,12 +103,25 @@ function onSnap(s) {
     prev.x += dx; prev.y += dy;
     if (wasPredicting && Math.hypot(dx, dy) < 140) { err.x -= dx; err.y -= dy; } else err.x = err.y = 0;
   }
+  if (s.ph === 'intro' && state.intro) {
+    const start = performance.now() / 1000 - (state.intro.seconds * state.intro.cards.length - s.T);
+    if (introStart === null || Math.abs(start - introStart) > 0.25) introStart = start;
+  } else introStart = null;
   setLevel(tension(s, (id) => info(id)?.stats.maxHp));
   updateBanner(s);
 }
 
-const solidsNow = (t) => solidsAt(state.map, t, snaps.at(-1)?.br);
+const solidsNow = (t) => { const s = snaps.at(-1); return solidsAt(state.map, t, s?.br, s?.wb, s?.bt); };
 const fans = () => state.map.hazards.filter((h) => h.type === 'fan');
+let introStart = null, introCue = '';
+/** Draw the titles and fire a sound on each cut and each freeze. */
+function runIntro() {
+  const t = performance.now() / 1000 - introStart, at = introAt(state.intro, t), cue = `${at.i}${at.frozen}`;
+  if (cue !== introCue) play({ k: at.frozen ? 'freezeframe' : 'whoosh' });
+  introCue = cue;
+  drawTitles(state.intro, state.players, t);
+}
+
 const info = (id) => state?.players.find((p) => p.id === id);
 
 // ---------- input ----------
@@ -122,6 +137,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM' && !e.repeat) toggleMute();
   if (e.code === 'KeyN' && !e.repeat) toggleMusic(muted);
   if (offers && /^Digit[1-9]$/.test(e.code)) choose(Number(e.code.slice(5)) - 1);
+  if (state?.phase === 'intro' && e.code === 'Space') { e.preventDefault(); if (!e.repeat) send({ t: 'skip' }); return; }
   if (KEYMAP[e.code] && inGame()) { e.preventDefault(); keys.add(e.code); if (!e.repeat) latched |= KEYMAP[e.code]; }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
@@ -202,6 +218,11 @@ function buildScene(alpha) {
   // makes shield timing match what you see.
   const ahead = Math.min(0.1, Math.max(0, now - latest.t));
   scene.zones = latest.z;
+  Object.assign(scene, { walls: latest.wl, pressed: latest.bt });
+  scene.barrels = b.bl.map(([id, x, y, lit]) => {
+    const o = a.bl.find((q) => q[0] === id);
+    return { x: o ? lerp(o[1], x, f) : x, y: o ? lerp(o[2], y, f) : y, lit };
+  });
   for (const [id, x, y, vx, vy, r, color] of latest.b) scene.bullets.push({ id, x: x + vx * ahead, y: y + vy * ahead, vx, vy, r, color });
   return scene;
 }
@@ -214,7 +235,8 @@ function frame(now) {
   while (acc >= TICK) { acc -= TICK; step(); }
   const decay = Math.exp(-dt * 14);
   err.x *= decay; err.y *= decay;
-  draw(buildScene(acc / TICK), dt);
+  if (state?.phase === 'intro' && introStart !== null) runIntro();
+  else draw(buildScene(acc / TICK), dt);
   if (state?.phase === 'pick') updatePickTimer();
   requestAnimationFrame(frame);
 }
@@ -258,15 +280,23 @@ function refreshUI() {
   const { phase, players, host } = state;
   const isHost = host === myId;
   show('lobby', phase === 'lobby');
-  show('hud', phase !== 'lobby');
+  show('hud', phase !== 'lobby' && phase !== 'intro');
+  show('skip', phase === 'intro');
+  if (state.intro) {
+    const humans = players.filter((p) => !p.bot).length, votes = state.intro.skips.length;
+    $('skip').textContent = !state.intro.skips.includes(myId) ? 'Press Space to skip' : `Waiting for others to skip (${votes} of ${humans})`;
+  }
+  setTrack(state.round);
   show('picks', phase === 'pick');
   document.body.style.cursor = inGame() ? 'none' : '';
 
   if (phase === 'lobby') {
     $('banner').replaceChildren();
     $('roster').replaceChildren(...players.map((p) => {
-      const li = el('li'), dot = el('span', 'dot');
-      dot.style.setProperty('--c', p.color);
+      const li = el('li'), dot = el('canvas', 'portrait'), c = dot.getContext('2d');
+      dot.width = dot.height = 76;
+      c.translate(38, 36);
+      drawBlob(c, 31, p.color, p.face, 0.15, { gun: false });
       const tags = [p.id === myId && 'you', p.id === host && 'host'].filter(Boolean).join(', ');
       li.append(dot, el('span', '', p.name), el('small', '', tags));
       return li;
