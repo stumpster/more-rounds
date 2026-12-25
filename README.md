@@ -1,6 +1,10 @@
 # more-rounds
 
-A moddable multiplayer platform fighter inspired by ROUNDS. Everyone starts with a basic arcing shot and a short shield that sends shots back. The last one standing wins the round; every loser picks an upgrade. First to 5 rounds wins. The host can change the rounds to win (1 to 15) and upgrades per loss (1 to 5) in the lobby. After 60 seconds the pit rises and swallows the level.
+A moddable multiplayer platform fighter inspired by ROUNDS. Everyone starts with a basic arcing shot and a short shield that sends shots back. The last one standing wins the round; every loser picks an upgrade. First to 5 rounds wins. The host can change the rounds to win (1 to 15) and upgrades per loss (1 to 5) in the lobby, turn friendly fire on or off, and split everyone into two or three teams.
+
+With teams, the last team standing wins the round and every loser on the other teams picks an upgrade. Click a player's team in the lobby to change it: the host can move anyone, others only themselves. With friendly fire on, shots and explosions can hurt you and your teammates; with it off they pass you by. Barrels hurt everyone either way. Homing shots, mines and auras never go after teammates.
+
+ After 60 seconds the pit rises and swallows the level.
 
 ## Play
 
@@ -66,11 +70,11 @@ movers: [
   { x: 300, y: 600, w: 200, h: 24, to: [900, 600], seconds: 4 },                 // glides there and back
   { x: 540, y: 796, w: 120, h: 70, to: [540, 700], seconds: 3, mode: 'piston' }, // slams out, launches or shoves
 ],
-hanging: [{ x: 660, y: 500, w: 280, h: 24, chainHp: 100 }],   // swings from the last chain, then falls
+hanging: [{ x: 660, y: 500, w: 280, h: 24, chainHp: 80 }],   // swings from the last chain, then falls
 // add `on: 0` to hang a platform from hanging[0] instead of the ceiling; it swings and falls with it
 hazards: [
   { type: 'saw', x: 200, y: 780, to: [560, 780], seconds: 5 },
-  { type: 'ball', x: 800, y: -50, length: 500, swing: 0.95, seconds: 4, chainHp: 100 },   // x, y is the pivot; shoot the chain and it comes loose
+  { type: 'ball', x: 800, y: -50, length: 500, swing: 0.95, seconds: 4, chainHp: 80 },   // x, y is the pivot; shoot the chain and it comes loose
   { type: 'spikes', x: 480, y: 822, w: 640 },
   { type: 'bumper', x: 520, y: 480 },
   { type: 'fan', x: 325, y: 300, w: 220, h: 600, blow: [0, -560] },         // wind speed, x and y; bends shots too
@@ -81,7 +85,7 @@ hazards: [
 Things players can break or set off:
 
 ```js
-walls: [{ x: 600, y: 680, w: 28, h: 100, hp: 120 }],   // bricks
+walls: [{ x: 600, y: 680, w: 28, h: 100, hp: 96 }],   // bricks
 barrels: [{ x: 800, y: 760 }],                         // hurt everyone nearby, and set each other off
 buttons: [                                             // y is the floor; any player touching it sets it off
   { x: 340, y: 790, does: 'move', target: 0 },         // movers[0], which needs mode: 'triggered'
@@ -97,7 +101,7 @@ Buttons accept `cooldown` in seconds. Triggered movers slide out in `seconds`, w
 
 `phase` (0 to 1) offsets the timing of anything that moves. Damaging hazards accept `damage`, and all but fans accept `knock`. Defaults are in `shared/world.js`.
 
-Your own bullets can hit you once they have left you. Set the `friendlyFire` rule to 0 to turn that off, or set `bullet.ownerSafe = true` in a hook to exempt one shot.
+Your own bullets can hit you once they have left you. Turn friendly fire off in the lobby, or set the `friendlyFire` rule to 0, to stop that, or set `bullet.ownerSafe = true` in a hook to exempt one shot.
 
 All stats and rules are listed in `content/base.js`.
 
@@ -118,7 +122,7 @@ All stats and rules are listed in `content/base.js`.
 | `onDeath` | `player`, `attacker` |
 | `onKill` | `player`, `victim` |
 
-Useful `game` methods: `damage`, `heal`, `blast`, `spawnBullet`, `teleport`, `swap`, `freeze`, `blastRadius(bullet)`, and `addZone` for things that stay in the world, like mines. `player.mem` is scratch space for cards, wiped every round. In bullet hooks `player` can be undefined if the owner has left.
+Useful `game` methods: `hostile(player, other)` (use it to skip the player and their teammates when picking targets), `damage`, `heal`, `blast`, `spawnBullet`, `teleport`, `swap`, `freeze`, `blastRadius(bullet)`, and `addZone` for things that stay in the world, like mines. `player.mem` is scratch space for cards, wiped every round. In bullet hooks `player` can be undefined if the owner has left.
 
 ## Code
 

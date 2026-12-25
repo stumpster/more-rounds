@@ -1,5 +1,6 @@
 import { TICK, BTN, newBody, copyBody, stepPlayer } from '/shared/physics.js';
 import { solidsAt, carry, pitAt, fansAt } from '/shared/world.js';
+import { TEAMS } from '/shared/teams.js';
 import { drawBlob } from './faces.js';
 import { introAt, warmUp } from './intro.js';
 import { draw, drawTitles, effect, clearEffects, screenToWorld } from './render.js';
@@ -202,7 +203,7 @@ function buildScene(alpha) {
     if (!inf) continue;
     const o = a.p.find((p) => p.i === q.i) ?? q;
     const jump = Math.hypot(q.x - o.x, q.y - o.y) > 160;
-    const p = { ...q, info: inf, x: jump ? q.x : lerp(o.x, q.x, f), y: jump ? q.y : lerp(o.y, q.y, f) };
+    const p = { ...q, info: inf, ally: q.i !== myId && inf.team > 0 && inf.team === info(myId)?.team, x: jump ? q.x : lerp(o.x, q.x, f), y: jump ? q.y : lerp(o.y, q.y, f) };
     // Others are drawn slightly in the past; keep them glued to what they stand on.
     if (q.on >= 0 && o.on === q.on && past[q.on]?.dyn) {
       Object.assign(p, carry(p, past[q.on], scene.solids[q.on]));
@@ -251,8 +252,8 @@ $('start').onclick = () => send({ t: 'start' });
 $('toLobby').onclick = () => send({ t: 'lobby' });
 $('addBot').onclick = () => send({ t: 'addBot' });
 $('removeBot').onclick = () => send({ t: 'removeBot' });
-const sendSettings = () => send({ t: 'settings', toWin: Number($('toWin').value), picks: Number($('picksPer').value) });
-$('toWin').onchange = $('picksPer').onchange = sendSettings;
+const sendSettings = () => send({ t: 'settings', toWin: Number($('toWin').value), picks: Number($('picksPer').value), teams: Number($('teams').value), friendlyFire: $('friendlyFire').checked });
+$('toWin').onchange = $('picksPer').onchange = $('teams').onchange = $('friendlyFire').onchange = sendSettings;
 function showSetting(id, value, max, editable) {
   const box = $(id), top = Math.max(max, value);
   if (box.options.length !== top) box.replaceChildren(...Array.from({ length: top }, (_, i) => new Option(i + 1, i + 1)));
@@ -278,6 +279,13 @@ function choose(i) {
   offers = null;
 }
 
+/** Who took the last round or the match: { name, color }, or null for a draw. */
+function winningSide() {
+  const team = TEAMS[state?.winTeam - 1];
+  return team ? { name: `${team.name} team`, color: team.color } : info(state?.winner);
+}
+const sideCount = (players) => new Set(players.map((p) => p.team ? `t${p.team}` : p.id)).size;
+
 // key, label, format, and which end of the scale is the shameful one
 const SHAME = [
   ['accuracy', 'Accuracy', (v) => `${v}%`, 'low'], ['dealt', 'Damage dealt', String, 'low'],
@@ -285,7 +293,7 @@ const SHAME = [
   ['wasted', 'Wasted shields', String, 'high'], ['quickest', 'Fastest exit', (v) => `${v}s`, 'low'],
 ];
 function showResults(isHost) {
-  const winner = info(state.winner), report = state.report ?? [];
+  const winner = winningSide(), report = state.report ?? [];
   $('resultTitle').textContent = `${winner?.name ?? 'Nobody'} wins the match`;
   $('resultTitle').style.color = winner?.color ?? '';
   // Only call out a worst when somebody did better.
@@ -336,6 +344,7 @@ function refreshUI() {
 
   if (phase === 'lobby') {
     $('banner').replaceChildren();
+    const focused = document.activeElement?.dataset?.team;
     $('roster').replaceChildren(...players.map((p) => {
       const li = el('li'), dot = el('canvas', 'portrait'), c = dot.getContext('2d');
       dot.width = dot.height = 76;
@@ -343,18 +352,34 @@ function refreshUI() {
       drawBlob(c, 31, p.color, p.face, 0.15, { gun: false });
       const tags = [p.id === myId && 'you', p.id === host && 'host'].filter(Boolean).join(', ');
       li.append(dot, el('span', '', p.name), el('small', '', tags));
+      if (p.team) {
+        const b = el('button', 'team', TEAMS[p.team - 1].name);
+        b.style.setProperty('--c', TEAMS[p.team - 1].color);
+        b.disabled = !isHost && p.id !== myId;
+        b.title = b.disabled ? '' : 'Click to change team';
+        b.setAttribute('aria-label', `${p.name}: ${TEAMS[p.team - 1].name} team${b.disabled ? '' : '. Change team'}`);
+        b.dataset.team = p.id;
+        b.onclick = () => send({ t: 'team', id: p.id, team: p.team % state.teams + 1 });
+        li.append(b);
+      }
       return li;
     }));
+    if (focused) document.querySelector(`#roster [data-team="${focused}"]`)?.focus();
+    $('teams').value = state.teams;
+    $('friendlyFire').checked = state.friendlyFire;
+    $('teams').disabled = $('friendlyFire').disabled = !isHost;
+    $('ffNote').textContent = `Your shots ${state.friendlyFire ? 'can' : 'cannot'} hurt you${state.teams ? ' or your team' : ''}`;
     showSetting('toWin', state.toWin, 15, isHost);
     showSetting('picksPer', state.picks, 5, isHost);
     show('hostControls', isHost);
-    $('start').disabled = players.length < 2;
+    $('start').disabled = sideCount(players) < 2;
     $('removeBot').disabled = !players.some((p) => p.bot);
-    $('lobbyNote').textContent = !isHost ? 'Waiting for the host to start.' : players.length < 2 ? 'Invite a friend or add a bot to start.' : '';
+    $('lobbyNote').textContent = !isHost ? 'Waiting for the host to start.' : players.length < 2 ? 'Invite a friend or add a bot to start.'
+      : sideCount(players) < 2 ? 'Put players on at least two teams to start.' : '';
     return;
   }
 
-  $('hud').replaceChildren(...players.map((p) => {
+  $('hud').replaceChildren(...[...players].sort((a, b) => a.team - b.team).map((p) => {
     const box = el('div', 'who'), name = el('div', 'name', p.name), pips = el('span', 'pips');
     box.dataset.id = p.id;
     box.style.setProperty('--c', p.color);
@@ -375,6 +400,7 @@ function refreshUI() {
     const waiting = players.filter((p) => p.picking).map((p) => p.name);
     $('pickTitle').textContent = me.picking ? (state.picks > 1 ? `You lost the round. Take upgrade ${state.picks - me.picksLeft + 1} of ${state.picks}.` : 'You lost the round. Take an upgrade.')
       : state.winner === myId ? 'You won the round'
+        : state.winTeam && me.team === state.winTeam ? 'Your team won the round'
         : mythicOf(myId) ? `Mythic unlocked: ${mythicOf(myId).name}` : 'Upgrade taken';
     $('pickNote').dataset.text = me.picking ? '' : `Waiting for ${waiting.join(', ')}`;
     $('cards').replaceChildren(...(offers ?? []).map((id, i) => {
@@ -409,7 +435,7 @@ let bannerKey = '';
 function updateBanner(s) {
   for (const p of s.p) document.querySelector(`#hud [data-id="${p.i}"]`)?.classList.toggle('out', !p.al);
   let main = '', sub = '', color = '#fff';
-  const w = info(state?.winner), me = s.p.find((p) => p.i === myId);
+  const w = winningSide(), me = s.p.find((p) => p.i === myId);
   if (s.ph === 'countdown') { main = `Round ${state.round}`; sub = me ? state.map.name : 'You join next round';
     const [m, ...more] = state.mythics;
     if (m && catalog[m.card]) {

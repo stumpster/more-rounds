@@ -133,6 +133,10 @@ function drawPlayer(p, info, isMe) {
   ctx.font = '600 15px Bahnschrift, "Trebuchet MS", sans-serif';
   ctx.fillStyle = isMe ? '#fff' : '#d5dfe0';
   ctx.fillText(info.name, 0, y - 8);
+  if (p.ally) {   // a marker that does not rely on colour
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#0009'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(-9, y - 38); ctx.lineTo(9, y - 38); ctx.lineTo(0, y - 27); ctx.closePath(); ctx.stroke(); ctx.fill();
+  }
   ctx.restore();
 }
 

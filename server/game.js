@@ -3,6 +3,7 @@
 
 import { TICK, WORLD, BTN, newBody, copyBody, stepPlayer, boxHits, tiltContact } from '../shared/physics.js';
 import { chainLine } from '../shared/slab.js';
+import { TEAMS } from '../shared/teams.js';
 import { solidsAt, hazardAt, carry, pitAt, pitIsFull, cycleOf, fansAt, windAt } from '../shared/world.js';
 import { RARITY_WEIGHT, MYTHIC_PIECE_WEIGHT } from '../content/base.js';
 import { CAST, EYES, INTROS, MOUTHS } from '../content/cast.js';
@@ -16,7 +17,7 @@ const MAX_BULLETS = 400;
 const MAX_ZONES = 90;
 const BULLET_LIFE = 7;
 const POISON_TIME = 3;
-const BARREL = { r: 20, hp: 30, gravity: 1800, blast: 150, hardLanding: 900 };   // lands faster than this: bang
+const BARREL = { r: 20, hp: 24, gravity: 1800, blast: 150, hardLanding: 900 };   // lands faster than this: bang
 const MAX_BARRELS = 24;
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -37,6 +38,8 @@ export class Game {
     this.tickNo = 0;
     this.roundNo = 0;
     this.nextId = 1;
+    this.teams = 0;          // how many teams; 0 is everyone for themselves
+    this.lastTeam = 0;
     this.setMap([...registry.maps.values()][0]);
     this.dirty = true;       // state() changed and should be broadcast
   }
@@ -66,9 +69,9 @@ export class Game {
 
   addPlayer(name, bot = false) {
     if (this.players.length >= this.rules.maxPlayers) return null;
-    const used = new Set(this.players.map((p) => p.color));
+    const team = this.teams ? this.smallestTeam() : 0;
     const p = {
-      id: this.nextId++, name, bot, color: COLORS.find((c) => !used.has(c)) ?? COLORS[0],
+      id: this.nextId++, name, bot, team, color: this.freeColor(team),
       face: this.rollFace(),
       wins: 0, cards: [], stats: null, hooks: [], tally: newTally(), shieldIdle: false,
       ...newBody(WORLD.w / 2, -200),
@@ -79,6 +82,7 @@ export class Game {
       queue: [], ack: 0, starved: 0,
       offers: null, picksLeft: 0, botThink: {},
     };
+    if (team) p.wins = Math.max(0, ...this.players.filter((o) => o.team === team).map((o) => o.wins));   // joined mid-match
     this.rebuildStats(p);
     this.players.push(p);
     this.dirty = true;
@@ -98,7 +102,54 @@ export class Game {
     this.players = this.players.filter((p) => p.id !== id);
     this.dirty = true;
     // The results stay up for whoever is left.
-    if (!['lobby', 'matchEnd'].includes(this.phase) && this.players.length < 2) this.toLobby();
+    if (!['lobby', 'matchEnd'].includes(this.phase) && this.sides(this.players) < 2) this.toLobby();
+  }
+
+  // ---------- teams ----------
+
+  /** Same player, or same team. Cards should not pick allies as targets. */
+  allied(a, b) { return !!a && !!b && (a === b || (a.team > 0 && a.team === b.team)); }
+  hostile(a, b) { return !this.allied(a, b); }
+  /** Is `victim` a teammate whom the friendly fire setting protects from `attacker`? */
+  spares(attacker, victim) { return !this.rules.friendlyFire && attacker !== victim && this.allied(attacker, victim); }
+  /** How many teams (or lone players) `list` is made of. */
+  sides(list) { return new Set(list.map((p) => p.team ? `t${p.team}` : p.id)).size; }
+  /** Was `p` on the side that took the last round? */
+  won(p) { return p.id === this.lastWinner || (p.team > 0 && p.team === this.lastTeam); }
+
+  smallestTeam() {
+    const size = (t) => this.players.filter((p) => p.team === t).length;
+    return Array.from({ length: this.teams }, (_, i) => i + 1).reduce((a, b) => size(b) < size(a) ? b : a);
+  }
+
+  freeColor(team) {
+    const all = team ? TEAMS[team - 1].shades : COLORS, used = new Set(this.players.map((p) => p.color));
+    return all.find((c) => !used.has(c)) ?? all[0];
+  }
+
+  joinTeam(p, team) {
+    p.team = team;
+    p.color = null;
+    p.color = this.freeColor(team);
+  }
+
+  /** Move a player to another team. Lobby only. */
+  setTeam(p, team) {
+    if (this.phase !== 'lobby' || !p || !Number.isInteger(team) || team < 1 || team > this.teams) return false;
+    if (p.team !== team) this.joinTeam(p, team);
+    this.dirty = true;
+    return true;
+  }
+
+  setTeams(count) {
+    if (count === this.teams) return;
+    const fresh = !this.teams;
+    this.teams = count;
+    this.players.forEach((p, i) => {
+      if (!count) p.color = null;
+      if (!count || fresh) this.joinTeam(p, count && i % count + 1);
+      else if (p.team > count) { p.team = 0; this.joinTeam(p, this.smallestTeam()); }
+    });
   }
 
   player(id) { return this.players.find((p) => p.id === id); }
@@ -154,20 +205,23 @@ export class Game {
   }
 
   /** Lobby settings from the host. Ignores anything that is not a sensible whole number. */
-  configure({ toWin, picks }) {
+  configure({ toWin, picks, teams, friendlyFire }) {
     if (this.phase !== 'lobby') return false;
     if (Number.isInteger(toWin)) this.rules.roundsToWin = clamp(toWin, 1, 15);
     if (Number.isInteger(picks)) this.rules.picksPerRound = clamp(picks, 1, 5);
+    if (teams === 0 || (Number.isInteger(teams) && teams >= 2 && teams <= TEAMS.length)) this.setTeams(teams);
+    if (typeof friendlyFire === 'boolean') this.rules.friendlyFire = friendlyFire ? 1 : 0;
     this.dirty = true;
     return true;
   }
 
   start() {
-    if (this.phase !== 'lobby' || this.players.length < 2) return false;
+    if (this.phase !== 'lobby' || this.sides(this.players) < 2) return false;
     for (const p of this.players) { p.wins = 0; p.cards = []; p.tally = newTally(); this.rebuildStats(p); }
     this.report = null;
     this.roundNo = 0;
     this.lastWinner = null;
+    this.lastTeam = 0;
     this.startRound();
     if (this.rules.introSeconds > 0) {
       const cast = this.shuffle([...CAST]);
@@ -195,6 +249,7 @@ export class Game {
     this.mythics = [];
     for (const p of this.players) { p.alive = p.active = false; p.offers = null; p.cards = []; p.wins = 0; this.rebuildStats(p); }
     this.lastWinner = null;
+    this.lastTeam = 0;
     this.setPhase('lobby');
   }
 
@@ -206,10 +261,17 @@ export class Game {
     this.bullets = [];
     this.zones = [];
     this.lastWinner = null;
+    this.lastTeam = 0;
     const order = this.shuffle([...this.players]);
+    const spots = order.map((_, i) => this.map.spawns[i % this.map.spawns.length]);
+    if (this.teams) {   // teammates start side by side
+      const rank = this.shuffle([1, 2, 3]);
+      order.sort((a, b) => rank.indexOf(a.team) - rank.indexOf(b.team));
+      spots.sort((a, b) => a[0] - b[0]);
+    }
     order.forEach((p, i) => {
       p.tally.rounds++;
-      const [x, y] = this.map.spawns[i % this.map.spawns.length];
+      const [x, y] = spots[i];
       Object.assign(p, newBody(x, y), {
         active: true, alive: true, hp: p.stats.maxHp, livesLeft: p.stats.lives,
         ammo: p.stats.ammo, sinceShot: 0, fireCd: 0, burstLeft: 0, shieldT: 0, shieldCd: 0,
@@ -224,19 +286,20 @@ export class Game {
 
   endRound(winner) {
     this.lastWinner = winner?.id ?? null;
-    if (winner) winner.wins++;
+    this.lastTeam = winner?.team ?? 0;
+    for (const p of this.players) if (this.won(p)) p.wins++;   // the whole team, fallen or not
     this.setPhase('roundEnd', this.rules.roundEndSeconds);
   }
 
   endMatch() {
-    this.report = buildReport(this.players, this.lastWinner, this.roundNo, this.random);
+    this.report = buildReport(this.players, this.players.filter((p) => this.won(p)).map((p) => p.id), this.roundNo, this.random);
     this.setPhase('matchEnd');
   }
 
   startPicks() {
     this.mythics = [];
     for (const p of this.players) {
-      p.picksLeft = p.id === this.lastWinner ? 0 : this.rules.picksPerRound;
+      p.picksLeft = this.won(p) ? 0 : this.rules.picksPerRound;
       p.offers = p.picksLeft ? this.rollOffers(p) : null;
       p.botThink.pickT = 0.8 + this.random() * 1.5;
     }
@@ -392,12 +455,12 @@ export class Game {
       case 'countdown': if (expired) this.setPhase('fight'); break;
       case 'fight': {
         const alive = this.players.filter((p) => p.alive);
-        if (alive.length <= 1) this.endRound(alive[0]);
+        if (this.sides(alive) <= 1) this.endRound(alive[0]);
         break;
       }
       case 'roundEnd':
         if (!expired) break;
-        if (this.player(this.lastWinner)?.wins >= this.rules.roundsToWin) this.endMatch();
+        if (this.players.some((p) => this.won(p) && p.wins >= this.rules.roundsToWin)) this.endMatch();
         else this.startPicks();
         break;
       case 'pick': {
@@ -980,8 +1043,9 @@ export class Game {
 
   steer(b, dt) {
     let best = null, bestD = 650;
+    const owner = this.player(b.owner);
     for (const p of this.players) {
-      if (!p.alive || p.id === b.owner) continue;
+      if (!p.alive || p.id === b.owner || this.allied(owner, p)) continue;
       const d = Math.hypot(p.x - b.x, p.y - b.y);
       if (d < bestD) { best = p; bestD = d; }
     }
@@ -1002,7 +1066,7 @@ export class Game {
         // Harmless to its owner until it has cleared them, shield included.
         if (!b.armed) { b.armed = dist > p.stats.size + p.stats.shieldRadius + b.r + 4; continue; }
         if (b.ownerSafe || !this.rules.friendlyFire) continue;
-      }
+      } else if (this.spares(this.player(b.owner), p)) continue;   // flies past teammates
       const breaks = b.breakAt > 0 && b.age >= b.breakAt;
       if (p.shieldT > 0 && !breaks) {
         if (dist < p.stats.size + p.stats.shieldRadius + b.r) { this.reflect(b, p); return; }
@@ -1016,6 +1080,7 @@ export class Game {
         if (this.phase === 'fight') {
           if (b.owner === p.id) p.tally.selfHits++;
           else if (b.shooter === p.id) p.tally.returned++;
+          else if (this.allied(attacker, p)) attacker.tally.teamHits++;
           else if (b.shooter === b.owner && attacker) attacker.tally.hits++;
         }
         const blocked = p.shieldT > 0, wasSlowed = p.slowT > 0;
@@ -1081,14 +1146,14 @@ export class Game {
 
   // ---------- effects usable from card hooks ----------
 
-  damage(p, amount, attacker = null, { pierceShield = false, quiet = false, lifesteal = 0 } = {}) {
-    if (!p.alive || this.phase !== 'fight' || !(amount > 0)) return 0;
+  damage(p, amount, attacker = null, { pierceShield = false, quiet = false, lifesteal = 0, everyone = false } = {}) {
+    if (!p.alive || this.phase !== 'fight' || !(amount > 0) || (!everyone && this.spares(attacker, p))) return 0;
     if (p.sunT > 0 || (p.shieldT > 0 && !pierceShield)) { this.shieldWorked(p); return 0; }
     const dealt = Math.min(p.hp, amount);
     if (attacker === p) p.tally.selfDamage += dealt;
-    else if (attacker) attacker.tally.dealt += dealt;
+    else if (attacker) attacker.tally[this.allied(attacker, p) ? 'teamDamage' : 'dealt'] += dealt;
     p.hp -= amount;
-    if (attacker?.alive && attacker !== p && lifesteal) this.heal(attacker, dealt * lifesteal);
+    if (attacker?.alive && this.hostile(attacker, p) && lifesteal) this.heal(attacker, dealt * lifesteal);
     if (!quiet) this.run(p.hooks, 'onHurt', { player: p, attacker, damage: dealt });
     if (p.hp > 0 || !p.alive) return dealt;
     if (p.livesLeft > 0) {
@@ -1108,7 +1173,7 @@ export class Game {
     if (this.players.every((o) => o === p || !o.active || o.alive)) p.tally.firstOut++;
     this.fxAdd({ k: 'die', x: p.x, y: p.y, i: p.id });
     this.run(p.hooks, 'onDeath', { player: p, attacker });
-    if (attacker && attacker !== p) this.run(attacker.hooks, 'onKill', { player: attacker, victim: p });
+    if (attacker && this.hostile(attacker, p)) this.run(attacker.hooks, 'onKill', { player: attacker, victim: p });
     return dealt;
   }
 
@@ -1118,7 +1183,7 @@ export class Game {
     if (!quiet) this.fxAdd({ k: 'heal', x: p.x, y: p.y, i: p.id });
   }
 
-  /** Hurts and pushes everyone in range except `owner` (unless `everyone`) and `except`. */
+  /** Hurts and pushes everyone in range except `except` and, unless `everyone`, `owner` and teammates that friendly fire spares. */
   blast(x, y, radius, dmg, owner, { knock = 1, except, echo = false, everyone = false } = {}) {
     this.fxAdd({ k: 'boom', x, y, r: radius, i: owner?.id });
     this.hurtChains(dmg, x, y, radius);
@@ -1127,14 +1192,14 @@ export class Game {
     });
     for (const b of this.barrels) if (Math.hypot(b.x - x, b.y - y) < radius + b.r) this.hurtBarrel(b, dmg > 0 ? BARREL.hp : 0, owner?.id, 0.12);
     for (const p of this.players) {
-      if (!p.alive || (p === owner && !everyone) || p === except) continue;
+      if (!p.alive || (!everyone && (p === owner || this.spares(owner, p))) || p === except) continue;
       const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy);
       if (d > radius + p.stats.size) continue;
       if (p.shieldT > 0) { this.shieldWorked(p); continue; }
       const f = 1 - 0.6 * clamp(d / radius, 0, 1), k = knock / (1 + p.stats.poise);
       p.vx += (dx / (d || 1)) * 380 * k * f;
       p.vy += (dy / (d || 1)) * 300 * k * f - 120 * k;
-      this.damage(p, dmg * f, owner);
+      this.damage(p, dmg * f, owner, { everyone });
     }
     if (owner && !echo) this.run(owner.hooks, 'onBlast', { player: owner, x, y, radius, damage: dmg });
   }
@@ -1202,12 +1267,13 @@ export class Game {
 
   state() {
     return {
-      t: 'state', phase: this.phase, round: this.roundNo, winner: this.lastWinner,
+      t: 'state', phase: this.phase, round: this.roundNo, winner: this.lastWinner, winTeam: this.lastTeam,
+      teams: this.teams, friendlyFire: !!this.rules.friendlyFire,
       toWin: this.rules.roundsToWin, picks: this.rules.picksPerRound, pitAfter: this.rules.suddenDeathAfter,
       map: this.map, mythics: this.mythics, intro: this.phase === 'intro' ? this.intro : null,
       report: this.phase === 'matchEnd' ? this.report : null,
       players: this.players.map((p) => ({
-        id: p.id, name: p.name, bot: p.bot, color: p.color, face: p.face, wins: p.wins, cards: p.cards,
+        id: p.id, name: p.name, bot: p.bot, team: p.team, color: p.color, face: p.face, wins: p.wins, cards: p.cards,
         picking: !!p.offers, picksLeft: p.offers ? p.picksLeft : 0, active: p.active, stats: p.stats,
       })),
     };

@@ -58,7 +58,7 @@ function nextHop(game, from, to, st) {
 
 export function botInput(game, p) {
   const m = p.botThink, rnd = game.random, s = p.stats, r = s.size;
-  const foe = game.players.filter((o) => o.alive && o !== p)
+  const foe = game.players.filter((o) => o.alive && game.hostile(p, o))
     .sort((a, b) => Math.hypot(a.x - p.x, a.y - p.y) - Math.hypot(b.x - p.x, b.y - p.y))[0];
   if (!foe) return { bits: 0, aim: p.aim };
   const gap = Math.abs(foe.x - p.x), toward = Math.sign(foe.x - p.x) || 1;
@@ -159,6 +159,13 @@ export function botInput(game, p) {
   let aim = (angle ?? Math.atan2(-1, toward)) + m.error;
   if (angle !== null && m.trigger && dist < reach + foe.stats.size) bits |= BTN.FIRE;
 
+  // Hold fire while a teammate is in the way.
+  if (game.rules.friendlyFire && game.players.some((o) => {
+    if (o === p || !o.alive || !game.allied(p, o)) return false;
+    const dx = o.x - p.x, dy = o.y - p.y, along = dx * Math.cos(aim) + dy * Math.sin(aim);
+    return along > 0 && along < dist && Math.abs(dy * Math.cos(aim) - dx * Math.sin(aim)) < o.stats.size + 14;
+  })) bits &= ~BTN.FIRE;
+
   // Shoot a barrel if it would catch them and not us, or a breakable wall that is in the way.
   const barrel = game.barrels.find((b) => Math.hypot(b.x - foe.x, b.y - foe.y) < 125 && Math.hypot(b.x - p.x, b.y - p.y) > 200);
   const wall = game.map.walls.find((w, i) => game.walls[i] > 0 && p.y + r > w.y && p.y - r < w.y + w.h &&
@@ -170,7 +177,8 @@ export function botInput(game, p) {
   }
 
   const danger = p.y > game.pitY - 20 && p.vy > 0 || game.bullets.some((b) => {
-    if (b.owner === p.id && (!b.armed || b.ownerSafe)) return false;
+    if (b.owner === p.id && (!b.armed || b.ownerSafe || !game.rules.friendlyFire)) return false;
+    if (game.spares(game.player(b.owner), p)) return false;
     const dx = p.x - b.x, dy = p.y - b.y;
     return Math.hypot(dx, dy) < 150 && dx * b.vx + dy * b.vy > 0;
   });

@@ -8,6 +8,8 @@ globalThis.localStorage = { getItem: () => null, setItem() {} };
 const { tension } = await import('../public/music.js');
 import { ROASTS } from '../content/roasts.js';
 import { newTally, buildReport } from '../server/tally.js';
+import { TEAMS } from '../shared/teams.js';
+import { nearestEnemy } from '../content/parts.js';
 import { STYLES } from '../public/faces.js';
 import { INTRO_STYLES } from '../public/intro.js';
 import { CAST, EYES, INTROS, MOUTHS } from '../content/cast.js';
@@ -60,7 +62,7 @@ const tests = {
     });
     assert(guarded, 'shot never got near the target');
     assert.equal(b.hp, 100);
-    assert.equal(a.hp, 65, 'reflected shot should hit the shooter');
+    assert.equal(a.hp, 72, 'reflected shot should hit the shooter');
   },
   'unshielded shot hurts; expired shield does not help'() {
     const { g, a, b } = duel();
@@ -69,7 +71,7 @@ const tests = {
     assert.equal(b.shieldT, 0);
     g.spawnBullet(a, -0.29);
     run(g, 80);
-    assert.equal(b.hp, 65);
+    assert.equal(b.hp, 72);
   },
   'shield has a cooldown and needs a fresh press'() {
     const { g, b } = duel();
@@ -220,7 +222,7 @@ const tests = {
     d = duel(['cactus-suit']); d.b.x = 440; run(d.g, 30); assert(d.b.hp < 75 && d.b.hp > 50);
     d = duel(['echo-shield', 'field-dressing']); d.a.hp = 10; d.g.raiseShield(d.a);
     let raised = 1, was = true; run(d.g, 200, () => { const on = d.a.shieldT > 0; if (on && !was) raised++; was = on; });
-    assert.equal(raised, 2, 'one free echo, not endless'); assert(d.a.shieldCd < 0.8); assert.equal(d.a.hp, 54);
+    assert.equal(raised, 2, 'one free echo, not endless'); assert(d.a.shieldCd < 0.8); assert.equal(d.a.hp, 70);
   },
   'riding a platform, and prediction matches the server on it'() {
     const { g, a } = duel(); const c = rig(g, { movers: [{ x: 300, y: 600, w: 200, h: 24, to: [900, 400], seconds: 4 }] });
@@ -250,8 +252,8 @@ const tests = {
   'chains: lose one and it swings, lose both and it falls'() {
     const { g, a, b } = duel(); b.x = 1400; rig(g, { hanging: [{ x: 600, y: 300, w: 200, h: 24, chainHp: 60 }] });
     const shoot = (x) => { g.spawnBullet(a, 0, { x: x - 40, y: 150, gravity: 0 }); run(g, 4); };
-    shoot(614); assert.deepEqual(g.chains[0], [25, 60]); assert(!g.solids[1].rot, 'level while both hold');
-    shoot(614); assert.deepEqual(g.chains[0], [0, 60]);
+    shoot(614); assert.deepEqual(g.chains[0], [32, 60]); assert(!g.solids[1].rot, 'level while both hold');
+    shoot(614); shoot(614); assert.deepEqual(g.chains[0], [0, 60]);
     let steep = 0, left = 0, right = 0;
     run(g, 240, () => { const s = g.solids[1]; steep = Math.max(steep, s.s * s.s); left = Math.max(left, 786 - s.cx); right = Math.max(right, s.cx - 786);
       const l = chainLine(g.map, 0, 1, g.solids); assert(Math.hypot(l.bx - l.ax, l.by - l.ay) < 303, 'chain does not stretch'); });
@@ -299,9 +301,9 @@ const tests = {
   'friendly fire: your shot can come back and hit you'() {
     const up = (cards, rules = {}, each) => { const d = duel(cards); d.g.rules = { ...d.g.rules, ...rules }; d.a.hp = 90; d.a.aim = -Math.PI / 2;
       const s = d.g.spawnBullet(d.a, -Math.PI / 2, { speed: 500 }); run(d.g, 90, () => each?.(d, s)); return d; };
-    assert.equal(up([]).a.hp, 55);
+    assert.equal(up([]).a.hp, 62);
     assert.equal(up([], { friendlyFire: 0 }).a.hp, 90);
-    const leech = up(['leech']).a; assert.equal(leech.hp, 55, 'no lifesteal from yourself');
+    const leech = up(['leech']).a; assert.equal(leech.hp, 62, 'no lifesteal from yourself');
     let blocked = false;
     assert.equal(up([], {}, (d, s) => { if (!blocked && s.vy > 0 && d.a.y - s.y < 100) { blocked = true; d.g.raiseShield(d.a); } }).a.hp, 90, 'shield stops it');
     for (const id of ['yo-yo', 'wrecking-moon', 'scattergun', 'porcupine']) {
@@ -347,7 +349,7 @@ const tests = {
   },
   'new upgrades and combos'() {
     let d = duel(['ghost-rounds']); rig(d.g, { solids: [[0, 800, 1600, 100], [500, 600, 40, 200]] }); d.a.aim = 0; d.b.x = 700; d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 25); assert(d.b.hp < 100, 'through the wall');
-    d = duel(['overcharge']); run(d.g, 70); d.g.shoot(d.a); assert(d.g.bullets[0].damage > 75); d.g.shoot(d.a); assert.equal(d.g.bullets[1].damage, 35);
+    d = duel(['overcharge']); run(d.g, 70); d.g.shoot(d.a); assert(d.g.bullets[0].damage > 60); d.g.shoot(d.a); assert.equal(d.g.bullets[1].damage, 28);
     d = duel(['mine-layer']); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2); run(d.g, 60); assert.equal(d.g.zones.length, 1); d.b.x = d.g.zones[0].x; d.b.y = 778; run(d.g, 3); assert.equal(d.g.zones.length, 0); assert(d.b.hp < 100);
     d = duel(full('firecracker')); d.b.x = 1500; d.g.spawnBullet(d.a, 1.2, { bounces: 0 }); run(d.g, 4); assert.equal(d.g.bullets.filter((b) => b.tag === 'bomblet').length, 3);
     const hurt = (cards, set) => { const e = duel(cards); set?.(e); e.g.spawnBullet(e.a, 0, { x: 940, y: 778, gravity: 0 }); run(e.g, 3); return 100 - e.b.hp; };
@@ -407,7 +409,7 @@ const tests = {
   },
   'explosion size follows the damage of the shot'() {
     const size = (cards, opts) => { const { g, a } = duel(['powder-keg', ...cards]); const s = g.spawnBullet(a, 1.2, opts); s.explosion = 95; while (!s.dead) g.tick(); return g.fx.find((e) => e.k === 'boom').r; };
-    assert(Math.abs(size([], { damage: 35 }) - 95) < 1e-9); assert(Math.abs(size([], { damage: 140 }) - 190) < 1e-9);
+    assert(Math.abs(size([], { damage: 28 }) - 95) < 1e-9); assert(Math.abs(size([], { damage: 112 }) - 190) < 1e-9);
     assert(size([]) < size(['heavy-slug']) && size(['heavy-slug']) < size(['heavy-slug', 'glass-cannon']));
     assert(size(['scattergun']) < size([])); assert(size([], { damage: 1e6 }) <= 320);
   },
@@ -463,12 +465,12 @@ const tests = {
   'breakable walls: block, crack, then open for good, and prediction agrees'() {
     const { g, a, b } = duel(); rig(g, { walls: [{ x: 600, y: 640, w: 30, h: 160, hp: 100 }] });
     const wall = () => g.solids.at(-1), hit = () => { g.spawnBullet(a, 0, { gravity: 0 }); run(g, 20); };
-    hit(); hit(); assert.equal(g.walls[0], 30); assert.equal(b.hp, 100); assert(!wall().gone);
+    hit(); hit(); assert.equal(g.walls[0], 44); assert.equal(b.hp, 100); assert(!wall().gone);
     a.x = 560; const mine = copyBody(a); let seq = 0;
     run(g, 60, (i) => { if (i === 20) g.hurtWall(0, 99); g.queueInput(a, ++seq, BTN.RIGHT, 0); stepPlayer(mine, BTN.RIGHT, a.stats, solidsAt(g.map, g.roundTick + 1, g.broke, i === 20 ? [g.roundTick] : g.smashed, g.pressed)); if (i === 19) assert(Math.abs(a.x - 578) < 1, `held at ${a.x}`); });
     assert(wall().gone && a.x > 640); assert.deepEqual(copyBody(a), mine);
     rig(g, { walls: [{ x: 600, y: 640, w: 30, h: 160, hp: 40 }] }); g.blast(540, 700, 100, 50, null); assert.equal(g.walls[0], 0, 'blasts break walls');
-    rig(g, { walls: [{ x: 600, y: 640, w: 30, h: 160 }] }); assert.equal(g.walls[0], 120, 'back next round');
+    rig(g, { walls: [{ x: 600, y: 640, w: 30, h: 160 }] }); assert.equal(g.walls[0], 96, 'back next round');
   },
   'barrels: shot, chain reaction, shield, falling, pit'() {
     let d = duel(); rig(d.g, { barrels: [{ x: 700, y: 780 }, { x: 830, y: 780 }] }); d.b.x = 930; run(d.g, 5); assert.equal(d.g.barrels.length, 2); assert.equal(Math.round(d.g.barrels[0].y), 780);
@@ -544,7 +546,7 @@ const tests = {
   'wrecking balls: chain, momentum, smashing, rest and pit'() {
     const yard = (extra = {}, ball = {}) => { const d = duel(); rig(d.g, { hazards: [{ type: 'ball', x: 800, y: 0, length: 500, seconds: 4, ...ball }], ...extra }); d.a.x = 100; d.b.x = 1500; return d; };
     let d = yard(); const chainAt = () => { const p = d.g.hazardPos(d.g.map.hazards[0]); return { x: (800 + p.x) / 2, y: p.y / 2 }; };
-    for (let i = 0; i < 2; i++) { const c = chainAt(); d.g.spawnBullet(d.a, 0, { x: c.x - 12, y: c.y, gravity: 0 }); run(d.g, 4); } assert.equal(d.g.balls[0].hp, 30); assert(!d.g.balls[0].loose, 'still swinging');
+    for (let i = 0; i < 2; i++) { const c = chainAt(); d.g.spawnBullet(d.a, 0, { x: c.x - 12, y: c.y, gravity: 0 }); run(d.g, 4); } assert.equal(d.g.balls[0].hp, 24); assert(!d.g.balls[0].loose, 'still swinging');
     run(d.g, 60 - d.g.roundTick); d.g.hurtChains(99, chainAt().x, chainAt().y, 20); const b = d.g.balls[0].loose; assert(b && Math.abs(b.vx) > 300, `keeps its speed: ${b.vx}`); assert(d.g.fx.some((e) => e.k === 'snap'));
     const from = b.x; run(d.g, 60); assert(Math.abs(b.x - from) > 200); run(d.g, 600, () => assert(b.y < 761 && b.x > 30 && b.x < 1570, `stays in: ${b.x},${b.y}`)); assert.equal(d.g.snapshot().wr[0].length, 3);
     d = yard(); d.g.releaseBall(0); const l = d.g.balls[0].loose; Object.assign(l, { x: 800, y: 760, vx: 500, vy: 0 }); d.b.x = 950; run(d.g, 30); assert.equal(d.b.hp, 65, 'hit once'); assert(d.b.x > 960);
@@ -560,7 +562,7 @@ const tests = {
   },
   'match tally counts the right things'() {
     let d = duel(); const shoot = (p, aim) => { p.aim = aim; d.g.shoot(p); p.vx = p.vy = 0; };
-    d.b.x = 640; shoot(d.a, -0.1); run(d.g, 30); shoot(d.a, Math.PI); run(d.g, 60); assert.deepEqual([d.a.tally.fired, d.a.tally.hits, d.a.tally.dealt], [2, 1, 35]);
+    d.b.x = 640; shoot(d.a, -0.1); run(d.g, 30); shoot(d.a, Math.PI); run(d.g, 60); assert.deepEqual([d.a.tally.fired, d.a.tally.hits, d.a.tally.dealt], [2, 1, 28]);
     d = duel(); d.b.x = 640; d.g.raiseShield(d.b); d.b.shieldIdle = true; d.b.shieldT = 0.5; d.b.tally.shields = 1; shoot(d.a, -0.1); run(d.g, 60); assert.equal(d.a.tally.returned, 1); assert.equal(d.b.tally.useful, 1); assert.equal(d.b.tally.hits, 0, 'a reflected shot is not aim'); assert.equal(d.a.tally.hits, 0);
     d = duel(); d.g.damage(d.a, 40, d.a); d.g.damage(d.a, 999, d.a); assert.deepEqual([d.a.tally.selfDamage, d.a.tally.suicides, d.a.tally.deaths, d.a.tally.firstOut], [100, 1, 1, 1]); assert.equal(d.b.tally.firstOut, 0);
     d = duel(); d.g.setMap(normalizeMap({ ...flat, solids: [[900, 800, 400, 100]] })); d.a.y = 880; run(d.g, 60); assert.equal(d.a.tally.pits, 1);
@@ -603,6 +605,53 @@ const tests = {
     d = jump({ y: 500, vy: 0, pushT: 1.5, pushX: 0, pushY: -900, floatT: 2 }); run(d.g, 60); assert.equal(d.a.tally.roof, 1, 'a rocket cannot pin you there'); assert(d.a.y > 300);
     d = duel(); Object.assign(d.a, { y: 90 }); d.g.teleport(d.a, -Math.PI / 2, 300); assert(d.a.y >= d.a.stats.size, 'blink stops short of it');
     d = duel(); const s = d.g.spawnBullet(d.a, -Math.PI / 2); run(d.g, 60); assert(!s.dead && s.y < 300, 'shots may leave the screen');
+  },
+  'basic shots: four to beat a player, and scenery takes as many as before'() {
+    const s = reg.baseStats.damage, shots = (hp) => Math.ceil(hp / s); assert.equal(s, 28); assert.equal(shots(100), 4);
+    const d = duel(); d.g.addBarrel(700, 780); d.g.hurtBarrel(d.g.barrels[0], s, null); assert(d.g.barrels[0].dead, 'one shot sets off a barrel');
+    const m = normalizeMap({ ...flat, solids: [[0, 800, 1600, 100]], walls: [{ x: 600, y: 700, w: 30, h: 100 }], hazards: [{ type: 'ball', x: 800, y: 0 }], hanging: [{ x: 600, y: 300, w: 200, h: 24 }] });
+    assert.deepEqual([m.walls[0].hp, m.hazards[0].chainHp, m.hanging[0].chainHp].map(shots), [4, 3, 3]);
+  },
+  'teams: lobby setup, colours and balance'() {
+    const g = new Game(reg, { random }), ps = Array.from({ length: 5 }, (_, i) => g.addPlayer(`P${i}`));
+    assert.deepEqual(ps.map((p) => p.team), [0, 0, 0, 0, 0]); g.configure({ teams: 1 }); g.configure({ teams: 9 }); g.configure({ teams: 'x' }); assert.equal(g.teams, 0);
+    assert(!g.setTeam(ps[0], 1), 'no teams yet'); g.configure({ teams: 2 }); assert.deepEqual(ps.map((p) => p.team), [1, 2, 1, 2, 1]);
+    assert.equal(g.addPlayer('late').team, 2, 'joins the smaller team'); assert.equal(new Set(g.players.map((p) => p.color)).size, 6);
+    for (const bad of [0, 3, 1.5, '1', null]) assert(!g.setTeam(ps[0], bad)); assert(!g.setTeam(undefined, 1));
+    for (const p of g.players) { g.setTeam(p, 1); assert(TEAMS[0].shades.includes(p.color)); } assert.equal(new Set(g.players.map((p) => p.color)).size, 6); assert(!g.start(), 'one team is not a match');
+    g.configure({ teams: 3 }); g.setTeam(ps[0], 3); g.setTeam(ps[1], 2); g.configure({ teams: 2 }); assert.equal(ps[0].team, 2); assert.equal(g.state().teams, 2);
+    g.configure({ teams: 0 }); assert(g.players.every((p) => p.team === 0)); assert.equal(new Set(g.players.map((p) => p.color)).size, 6);
+    g.configure({ friendlyFire: false }); assert.equal(g.state().friendlyFire, false); g.configure({ friendlyFire: 1 }); assert.equal(g.rules.friendlyFire, 0); assert.equal(reg.rules.friendlyFire, 1, 'other rooms unaffected');
+    g.start(); assert(!g.setTeam(ps[0], 1)); assert(!g.configure({ teams: 2 }));
+  },
+  'teams: the last team standing wins, together'() {
+    const g = new Game(reg, { random }), [a, b, c, d] = ['A', 'B', 'C', 'D'].map((n) => g.addPlayer(n)); g.configure({ teams: 2, toWin: 2 }); g.start();
+    const left = (t) => Math.max(...g.players.filter((p) => p.team === t).map((p) => p.x)), right = (t) => Math.min(...g.players.filter((p) => p.team === t).map((p) => p.x)); assert(left(1) <= right(2) || left(2) <= right(1), 'start side by side');
+    run(g, 125); g.damage(a, 999); run(g, 2); assert.equal(g.phase, 'fight', 'teammate still up'); g.damage(b, 999); run(g, 2); assert.equal(g.phase, 'fight'); g.damage(d, 999); run(g, 2); assert.equal(g.phase, 'roundEnd');
+    assert.deepEqual([a, b, c, d].map((p) => p.wins), [1, 0, 1, 0]); assert.equal(g.state().winTeam, 1); run(g, 115); assert.equal(g.phase, 'pick'); assert.deepEqual([a, b, c, d].map((p) => !!p.offers), [false, true, false, true]);
+    assert.equal(g.addPlayer('E').wins, 1, 'a late joiner shares the score'); const e = g.players.at(-1); assert.equal(e.team, 1); g.removePlayer(c.id);
+    for (const p of [b, d]) g.pick(p, 0); g.tick(); run(g, 125); g.damage(b, 999); g.damage(d, 999); run(g, 117); assert.equal(g.phase, 'matchEnd'); const r = g.state().report; assert.deepEqual(r.slice(0, 2).map((x) => x.id).sort(), [a.id, e.id].sort());
+    g.toLobby(); assert.equal(g.state().winTeam, 0); g.start(); g.removePlayer(b.id); assert.notEqual(g.phase, 'lobby'); g.removePlayer(d.id); assert.equal(g.phase, 'lobby', 'nobody left to fight');
+  },
+  'friendly fire: shots, blasts, barrels and targeting'() {
+    const pals = (ff, cards = []) => { const d = duel(cards); d.a.team = d.b.team = 1; d.g.rules.friendlyFire = ff; const c = d.g.addPlayer('C'); c.team = 2; Object.assign(c, newBody(1500, 778), { active: true, alive: true, hp: 100 }); return { ...d, c }; };
+    for (const ff of [1, 0]) {
+      let d = pals(ff); d.b.x = 640; const s = d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 20); assert.equal(d.b.hp, ff ? 72 : 100); assert.equal(s.dead, !!ff, 'flies past'); assert.equal(d.a.tally.dealt, 0); assert.equal(d.a.tally.teamDamage, ff ? 28 : 0);
+      run(d.g, 45); assert.equal(d.c.hp, ff ? 100 : 72, 'and hits the enemy behind');
+      d = pals(ff); const vx = d.b.vx; d.g.blast(d.b.x + 20, d.b.y, 100, 30, d.a); assert.equal(d.b.hp < 100, !!ff); assert.equal(d.b.vx !== vx, !!ff, 'no shove either');
+      d = pals(ff); d.g.addBarrel(d.b.x + 40, 780, d.a.id); d.g.burstBarrel(d.g.barrels[0]); assert(d.b.hp < 100, 'barrels do not care');
+      d = pals(ff); const o = d.g.spawnBullet(d.a, -Math.PI / 2, { speed: 600 }); run(d.g, 120); assert.equal(d.a.hp, ff ? 72 : 100, 'own shot'); assert(o);
+      d = pals(ff, ['leech']); d.a.hp = 50; d.b.x = 640; d.g.spawnBullet(d.a, 0, { gravity: 0 }); run(d.g, 20); assert.equal(d.a.hp, 50, 'no feeding on friends');
+      d = pals(ff, ['cactus-suit']); d.b.x = 440; run(d.g, 30); assert.equal(d.b.hp, 100, 'auras skip teammates');
+      d = pals(ff); assert.equal(d.g.hostile(d.a, d.b), false); assert.equal(nearestEnemy(d.g, d.a), d.c); const h = d.g.spawnBullet(d.a, 0, { homing: 5, gravity: 0, y: 500 }); d.g.steer(h, 1 / 60); assert.equal(Math.round(h.vy), 0, 'does not home on a teammate');
+    }
+  },
+  'teams of bots finish matches, with friendly fire on and off'() {
+    for (const [teams, ff, n] of [[2, true, 4], [2, false, 6], [3, true, 6]]) {
+      const g = new Game(reg, { random }); for (let i = 0; i < n; i++) g.addPlayer(`B${i}`, true); g.configure({ teams, friendlyFire: ff, toWin: 2 }); g.start(); let ticks = 0;
+      while (g.phase !== 'matchEnd') { g.tick(); g.fx = []; assert(++ticks < 60 * 60 * 15, `stuck in ${g.phase}`); } const hurt = g.players.reduce((k, p) => k + p.tally.teamDamage, 0), dealt = g.players.reduce((k, p) => k + p.tally.dealt, 0);
+      if (!ff) assert(hurt < dealt); console.log(`     ${teams} teams of ${n / teams}, friendly fire ${ff ? 'on' : 'off'}: ${g.roundNo} rounds, ${Math.round(ticks / 60 / g.roundNo)}s each, ${Math.round(100 * hurt / (hurt + dealt))}% of damage to teammates`);
+    }
   },
   'hazards: saw and spikes hurt, bumper only bounces, shield blocks damage, fan lifts'() {
     let d = duel(); rig(d.g, { hazards: [{ type: 'saw', x: 380, y: 800 }] }); run(d.g, 2); assert.equal(d.a.hp, 70); assert(d.a.vx > 0);

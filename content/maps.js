@@ -59,7 +59,7 @@ export default function (api) {
   api.map({ id: 'steps', name: 'Stepping Stones', hue: 280,
     solids: [...mirror([[60, 740, 230, 30], [350, 640, 180, 30], [140, 500, 180, 30]]), [690, 520, 220, 30]],
     movers: flip([{ x: 380, y: 380, w: 170, h: 30, to: [550, 380], seconds: 5 }]),
-    hanging: [{ x: 620, y: 760, w: 360, h: 30, chainHp: 135 }],
+    hanging: [{ x: 620, y: 760, w: 360, h: 30, chainHp: 108 }],
     barrels: flip([{ x: 506, y: 620 }]),
     hazards: [{ type: 'fan', x: 330, y: 220, w: 940, h: 270, blow: [300, 0], pulse: 6 }],
     buttons: [{ x: 772, y: 520, does: 'drop', target: 0 }],
@@ -110,7 +110,7 @@ export default function (api) {
 
   api.map({ id: 'foundry', name: 'The Foundry', hue: 8,
     solids: [[150, 840, 1300, 60], ...mirror([[110, 690, 250, 24], [60, 520, 150, 24]])],
-    hanging: [...flip([{ x: 420, y: 570, w: 200, h: 24, chainHp: 70 }]), { x: 700, y: 450, w: 200, h: 24 }],
+    hanging: [...flip([{ x: 420, y: 570, w: 200, h: 24, chainHp: 56 }]), { x: 700, y: 450, w: 200, h: 24 }],
     hazards: [{ type: 'spikes', x: 480, y: 822, w: 640 }, { type: 'fan', x: 480, y: 610, w: 640, h: 215, blow: [-260, 0], pulse: 7 }],
     barrels: flip([{ x: 440, y: 820 }]),
     buttons: [{ x: 90, y: 520, does: 'drop', target: 2 }, { x: 1454, y: 520, does: 'drop', target: 2 }],
@@ -119,8 +119,8 @@ export default function (api) {
   // No ground at all. Cut the wrong chain and everything below goes with it.
   api.map({ id: 'chandelier', name: 'The Chandelier', hue: 255,
     hanging: [
-      ...flip([{ x: 130, y: 330, w: 300, h: 24, chainHp: 135 }, { x: 465, y: 440, w: 150, h: 24 }]),   // 0-3
-      { x: 640, y: 310, w: 320, h: 24, chainHp: 135 },                                                // 4
+      ...flip([{ x: 130, y: 330, w: 300, h: 24, chainHp: 108 }, { x: 465, y: 440, w: 150, h: 24 }]),   // 0-3
+      { x: 640, y: 310, w: 320, h: 24, chainHp: 108 },                                                // 4
       ...flip([{ x: 170, y: 560, w: 220, h: 24, on: 0 }, { x: 475, y: 660, w: 130, h: 24, on: 2 }]),   // 5-8
       { x: 680, y: 510, w: 240, h: 24, on: 4 },                                                       // 9
       { x: 710, y: 710, w: 180, h: 24, on: 9 },                                                       // 10
@@ -131,7 +131,7 @@ export default function (api) {
   // A walled-in vault full of barrels, with catapults to throw you onto its roof.
   api.map({ id: 'vault', name: 'The Vault', hue: 150,
     solids: [[100, 800, 1400, 100], [590, 560, 420, 30], ...mirror([[150, 640, 210, 24], [250, 450, 180, 24]])],
-    walls: [...flip([{ x: 600, y: 590, w: 32, h: 210, hp: 150 }]), { x: 784, y: 470, w: 32, h: 90 }],
+    walls: [...flip([{ x: 600, y: 590, w: 32, h: 210, hp: 120 }]), { x: 784, y: 470, w: 32, h: 90 }],
     barrels: flip([{ x: 700, y: 780 }, { x: 755, y: 780 }]),
     movers: flip([{ x: 460, y: 776, w: 110, h: 24, to: [460, 520], mode: 'triggered' }]),
     buttons: [...flip([{ x: 380, y: 800, does: 'move', target: 0 }]), ...flip([{ x: 270, y: 450, does: 'cannon', from: [60, 470], to: [1300, 610] }])],
@@ -142,7 +142,7 @@ export default function (api) {
     solids: [[600, 800, 400, 100], [700, 520, 200, 24], ...mirror([[80, 760, 420, 140], [170, 430, 160, 24], [420, 600, 150, 24]])],
     walls: [...flip([{ x: 380, y: 660, w: 30, h: 100 }]), ...flip([{ x: 690, y: 700, w: 30, h: 100 }])],
     barrels: [{ x: 800, y: 780 }],
-    hazards: [{ type: 'ball', x: 800, y: -60, r: 55, length: 500, swing: 0.65, seconds: 3.6, damage: 25, looseDamage: 45, chainHp: 140 },
+    hazards: [{ type: 'ball', x: 800, y: -60, r: 55, length: 500, swing: 0.65, seconds: 3.6, damage: 25, looseDamage: 45, chainHp: 112 },
       ...flip([{ type: 'ball', x: 250, y: -60, length: 400, swing: 0.5, seconds: 3.6 }])],
     buttons: [{ x: 480, y: 600, does: 'release', target: 0 }, { x: 1064, y: 600, does: 'release', target: 0 }],
     spawns: pairs([[160, 720], [310, 720], [445, 560]]) });

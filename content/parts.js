@@ -3,7 +3,7 @@
 export function nearestEnemy(game, player, from = player, range = Infinity) {
   let best = null;
   for (const o of game.players) {
-    if (!o.alive || o === player) continue;
+    if (!o.alive || game.allied(player, o)) continue;
     const d = Math.hypot(o.x - from.x, o.y - from.y);
     if (d < range) { best = o; range = d; }
   }
@@ -37,7 +37,7 @@ export function layMine(game, player, at, { damage = 30, radius = 95, generation
         const step = prey ? Math.sign(prey.x - zone.x) * 150 * dt : 0;
         if (step && game.solidAt(zone.x + step * 5, zone.y + 14, 8) && !game.solidAt(zone.x + step * 5, zone.y - 8, 5)) zone.x += step;
       }
-      if (!game.players.some((o) => o.alive && o !== player && Math.hypot(o.x - zone.x, o.y - zone.y) < 42 + o.stats.size)) return;
+      if (!game.players.some((o) => o.alive && game.hostile(player, o) && Math.hypot(o.x - zone.x, o.y - zone.y) < 42 + o.stats.size)) return;
       zone.dead = true;
       game.blast(zone.x, zone.y, radius, damage, player);
       if (infested && generation < 2) {
