@@ -3,10 +3,11 @@
 
 import { TICK, WORLD, BTN, newBody, copyBody, stepPlayer, boxHits, tiltContact } from '../shared/physics.js';
 import { chainLine } from '../shared/slab.js';
-import { solidsAt, hazardAt, carry, pitAt, pitIsFull, cycleOf } from '../shared/world.js';
+import { solidsAt, hazardAt, carry, pitAt, pitIsFull, cycleOf, fansAt, windAt } from '../shared/world.js';
 import { RARITY_WEIGHT, MYTHIC_PIECE_WEIGHT } from '../content/base.js';
 import { CAST, EYES, INTROS, MOUTHS } from '../content/cast.js';
 import { botInput } from './bot.js';
+import { newTally, buildReport } from './tally.js';
 
 const COLORS = ['#ff7a3d', '#4db5ff', '#b6e04b', '#ff6fae', '#ffd23f', '#a58bff'];
 const MAX_QUEUED_INPUTS = 12;
@@ -43,7 +44,8 @@ export class Game {
   /** Load a map in its starting position. */
   setMap(map) {
     this.map = map;
-    this.fans = map.hazards.filter((h) => h.type === 'fan');
+    this.turns = map.hazards.map(() => null);   // fans a button has turned round
+    this.fans = fansAt(map, 0, this.turns);
     this.roundTick = 0;
     this.pitY = WORLD.h;
     this.broke = map.hanging.map((h) => h.chains.map(() => -1));
@@ -54,6 +56,8 @@ export class Game {
     this.pressed = map.buttons.map(() => -1);
     this.jobs = [];          // things a button has set in motion: { at: tick, run }
     this.solids = solidsAt(map, 0, this.broke, this.smashed, this.pressed);
+    // One entry per hazard; only balls have one. `loose` is { x, y, vx, vy } once the chain is gone.
+    this.balls = map.hazards.map((h) => h.type === 'ball' ? { hp: h.chainHp, loose: null, gone: false } : null);
     this.barrels = [];
     for (const b of map.barrels) this.addBarrel(b.x, b.y);
   }
@@ -66,12 +70,12 @@ export class Game {
     const p = {
       id: this.nextId++, name, bot, color: COLORS.find((c) => !used.has(c)) ?? COLORS[0],
       face: this.rollFace(),
-      wins: 0, cards: [], stats: null, hooks: [],
+      wins: 0, cards: [], stats: null, hooks: [], tally: newTally(), shieldIdle: false,
       ...newBody(WORLD.w / 2, -200),
       active: false, alive: false, hp: 0, livesLeft: 0, aim: 0, bits: 0,
       ammo: 0, sinceShot: 0, fireCd: 0, burstLeft: 0, burstT: 0,
       shieldT: 0, shieldCd: 0, shieldHeld: false, echoes: [], dots: [], hazardT: 0,
-      sunT: 0, parryT: 0, thawT: 0, pitT: 0, blinkFrom: null, mem: {},   // mem: scratch space for cards, wiped each round
+      sunT: 0, parryT: 0, thawT: 0, pitT: 0, roofT: 0, blinkFrom: null, mem: {},   // mem: scratch space for cards, wiped each round
       queue: [], ack: 0, starved: 0,
       offers: null, picksLeft: 0, botThink: {},
     };
@@ -93,7 +97,8 @@ export class Game {
   removePlayer(id) {
     this.players = this.players.filter((p) => p.id !== id);
     this.dirty = true;
-    if (this.phase !== 'lobby' && this.players.length < 2) this.toLobby();
+    // The results stay up for whoever is left.
+    if (!['lobby', 'matchEnd'].includes(this.phase) && this.players.length < 2) this.toLobby();
   }
 
   player(id) { return this.players.find((p) => p.id === id); }
@@ -159,7 +164,8 @@ export class Game {
 
   start() {
     if (this.phase !== 'lobby' || this.players.length < 2) return false;
-    for (const p of this.players) { p.wins = 0; p.cards = []; this.rebuildStats(p); }
+    for (const p of this.players) { p.wins = 0; p.cards = []; p.tally = newTally(); this.rebuildStats(p); }
+    this.report = null;
     this.roundNo = 0;
     this.lastWinner = null;
     this.startRound();
@@ -202,11 +208,12 @@ export class Game {
     this.lastWinner = null;
     const order = this.shuffle([...this.players]);
     order.forEach((p, i) => {
+      p.tally.rounds++;
       const [x, y] = this.map.spawns[i % this.map.spawns.length];
       Object.assign(p, newBody(x, y), {
         active: true, alive: true, hp: p.stats.maxHp, livesLeft: p.stats.lives,
         ammo: p.stats.ammo, sinceShot: 0, fireCd: 0, burstLeft: 0, shieldT: 0, shieldCd: 0,
-        sunT: 0, parryT: 0, thawT: 0, pitT: 0, blinkFrom: null, mem: {}, hazardT: 0, echoes: [], dots: [], offers: null, bits: 0, aim: x < WORLD.w / 2 ? 0 : Math.PI,
+        sunT: 0, parryT: 0, thawT: 0, pitT: 0, roofT: 0, blinkFrom: null, mem: {}, hazardT: 0, echoes: [], dots: [], offers: null, bits: 0, aim: x < WORLD.w / 2 ? 0 : Math.PI,
       });
     });
     // Give everyone time to read what just got unlocked.
@@ -219,6 +226,11 @@ export class Game {
     this.lastWinner = winner?.id ?? null;
     if (winner) winner.wins++;
     this.setPhase('roundEnd', this.rules.roundEndSeconds);
+  }
+
+  endMatch() {
+    this.report = buildReport(this.players, this.lastWinner, this.roundNo, this.random);
+    this.setPhase('matchEnd');
   }
 
   startPicks() {
@@ -317,24 +329,39 @@ export class Game {
 
   control(p, bits, aim) {
     if (p.frozenT > 0) bits = 0;
+    const counting = this.phase === 'fight';
+    if (counting) { p.tally.alive++; if (!bits) p.tally.idle++; }
     p.bits = bits;
     p.aim = aim;
     stepPlayer(p, bits, p.stats, this.solids, this.fans, this.pitY);
     if (p.crushed && p.hazardT <= 0) {
       p.hazardT = 0.5;
+      if (counting) p.tally.crushed++;
       this.fxAdd({ k: 'hurt', x: p.x, y: p.y, i: p.id, d: this.rules.crushDamage });
       this.damage(p, this.rules.crushDamage, null, { pierceShield: true });
       if (!p.alive) return;
     }
     if (p.fell && p.pitT <= 0) {
       p.pitT = 0.3;
+      if (counting) p.tally.pits++;
       this.fxAdd({ k: 'pit', x: p.x, y: this.pitY });
       if (p.shieldT > 0) this.fxAdd({ k: 'reflect', x: p.x, y: this.pitY, i: p.id });   // blocked: free ride up
       this.damage(p, this.rules.pitDamage, null, { pierceShield: pitIsFull(this.pitY) });   // no more hiding at the very end
       if (!p.alive) return;
     }
+    if (p.bonked && p.roofT <= 0) {
+      p.roofT = 0.3;
+      if (counting) p.tally.roof++;
+      this.fxAdd({ k: 'roof', x: p.x, y: 0 });
+      if (p.shieldT > 0) this.fxAdd({ k: 'reflect', x: p.x, y: 0, i: p.id });   // blocked: only the shove
+      this.damage(p, this.rules.roofDamage);
+      if (!p.alive) return;
+    }
     const wantShield = !!(bits & BTN.SHIELD);
-    if (wantShield && !p.shieldHeld && p.shieldCd <= 0) this.raiseShield(p);
+    if (wantShield && !p.shieldHeld && p.shieldCd <= 0) {
+      this.raiseShield(p);
+      if (counting) { p.tally.shields++; p.shieldIdle = true; }
+    }
     p.shieldHeld = wantShield;
     if (bits & BTN.FIRE && p.fireCd <= 0 && p.ammo > 0 && p.burstLeft <= 0) {
       p.ammo--;
@@ -370,7 +397,7 @@ export class Game {
       }
       case 'roundEnd':
         if (!expired) break;
-        if (this.player(this.lastWinner)?.wins >= this.rules.roundsToWin) this.setPhase('matchEnd', this.rules.matchEndSeconds);
+        if (this.player(this.lastWinner)?.wins >= this.rules.roundsToWin) this.endMatch();
         else this.startPicks();
         break;
       case 'pick': {
@@ -383,7 +410,7 @@ export class Game {
         if (this.players.every((p) => !p.offers)) this.startRound();
         break;
       }
-      case 'matchEnd': if (expired) this.toLobby(); break;
+      // 'matchEnd' lasts until the host goes back to the lobby.
     }
   }
 
@@ -398,6 +425,7 @@ export class Game {
       p.parryT = Math.max(0, p.parryT - dt);
       p.thawT = Math.max(0, p.thawT - dt);
       p.pitT = Math.max(0, p.pitT - dt);
+      p.roofT = Math.max(0, p.roofT - dt);
       p.shieldT = Math.max(0, p.shieldT - dt);
       p.shieldCd = Math.max(0, p.shieldCd - dt);
       p.sinceShot += dt;
@@ -424,6 +452,8 @@ export class Game {
       }
       p.dots = p.dots.filter((d) => d.t > 0);
     }
+    this.stepBalls(dt);
+    this.clashBalls();
     this.touchHazards();
     this.stepButtons();
     for (const b of [...this.bullets]) this.stepBullet(b, dt);
@@ -480,6 +510,7 @@ export class Game {
 
   moveWorld() {
     this.roundTick++;
+    if (this.fans.length) this.fans = fansAt(this.map, this.roundTick, this.turns);
     this.pitY = pitAt(this.roundTick, this.rules.suddenDeathAfter);
     this.solids = solidsAt(this.map, this.roundTick, this.broke, this.smashed, this.pressed);
     this.map.hanging.forEach((h, i) => {
@@ -492,10 +523,106 @@ export class Game {
     });
   }
 
+  /** Where a hazard is, `ahead` ticks from now. Null for a ball that is gone. */
+  hazardPos(h, ahead = 0) {
+    const ball = this.balls[this.map.hazards.indexOf(h)];
+    if (ball?.gone) return null;
+    if (!ball?.loose) return hazardAt(h, this.roundTick + ahead);
+    return { x: ball.loose.x + ball.loose.vx * ahead * TICK, y: ball.loose.y + ball.loose.vy * ahead * TICK };
+  }
+
+  releaseBall(i) {
+    const h = this.map.hazards[i], ball = this.balls[i], at = hazardAt(h, this.roundTick), was = hazardAt(h, this.roundTick - 1);
+    if (ball.loose) return;
+    ball.hp = 0;
+    ball.loose = { x: at.x, y: at.y, vx: (at.x - was.x) / TICK, vy: (at.y - was.y) / TICK, slamT: 0 };
+    this.fxAdd({ k: 'snap', x: at.x, y: at.y, x2: h.x, y2: Math.max(0, h.y) });
+  }
+
+  /** Balls break bricks and barrels they touch. Loose ones fall, bounce and roll. */
+  stepBalls(dt) {
+    this.balls.forEach((ball, i) => {
+      if (!ball || ball.gone) return;
+      const h = this.map.hazards[i], b = ball.loose;
+      if (b) {
+        b.vy = Math.min(1500, b.vy + 1800 * dt);
+        b.slamT = Math.max(0, b.slamT - dt);
+        const steps = Math.max(1, Math.ceil(Math.hypot(b.vx, b.vy) * dt / 8));
+        for (let k = 0; k < steps; k++) {
+          b.x += b.vx * dt / steps;
+          b.y += b.vy * dt / steps;
+          this.solids.forEach((s, j) => this.bumpBall(b, h.r, s, j - (this.solids.length - this.walls.length)));
+          if (b.x < h.r ? b.vx < 0 : b.x > WORLD.w - h.r && b.vx > 0) b.vx *= -0.5;
+        }
+        if (b.y - h.r > this.pitY) { ball.gone = true; this.fxAdd({ k: 'pit', x: b.x, y: this.pitY }); return; }
+      }
+      const at = this.hazardPos(h);
+      if (!b) this.map.walls.forEach((w, j) => {
+        if (Math.hypot(at.x - clamp(at.x, w.x, w.x + w.w), at.y - clamp(at.y, w.y, w.y + w.h)) < h.r) this.hurtWall(j, 999);
+      });
+      for (const o of this.barrels) if (Math.hypot(o.x - at.x, o.y - at.y) < o.r + h.r) this.hurtBarrel(o, 999, null, 0.05);
+    });
+  }
+
+  /** Loose balls knock into each other, and bounce off ones still on their chain. Bigger is heavier. */
+  clashBalls() {
+    const all = this.map.hazards.flatMap((h, i) => {
+      const ball = this.balls[i], at = ball && this.hazardPos(h);
+      if (!at) return [];
+      const was = ball.loose ? null : hazardAt(h, this.roundTick - 1);
+      return [{ r: h.r, b: ball.loose, x: at.x, y: at.y, vx: was ? (at.x - was.x) / TICK : ball.loose.vx, vy: was ? (at.y - was.y) / TICK : ball.loose.vy, inv: was ? 0 : 1 / (h.r * h.r) }];
+    });
+    all.forEach((p, i) => all.slice(i + 1).forEach((q) => {
+      const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy), over = p.r + q.r - d, total = p.inv + q.inv;
+      if (over <= 0 || !total) return;
+      const nx = d ? dx / d : 1, ny = d ? dy / d : 0, into = (p.vx - q.vx) * nx + (p.vy - q.vy) * ny;
+      for (const [o, dir] of [[p, -1], [q, 1]]) {
+        if (!o.b) continue;
+        const share = o.inv / total * dir;
+        o.b.x += nx * over * share; o.b.y += ny * over * share;
+        if (into > 0) { o.b.vx += nx * into * 1.6 * share; o.b.vy += ny * into * 1.6 * share; }
+      }
+      if (into > 200) this.fxAdd({ k: 'slam', x: p.x + nx * p.r, y: p.y + ny * p.r, d: Math.round(into) });
+    }));
+  }
+
+  /** Push a loose ball out of a solid and take the bounce. `wall` is >= 0 for bricks, which it goes through. */
+  bumpBall(b, r, s, wall) {
+    if (s.gone) return;
+    let n = null;
+    if (s.rot) n = tiltContact(b.x, b.y, r, s);
+    else {
+      const dx = b.x - clamp(b.x, s.x, s.x + s.w), dy = b.y - clamp(b.y, s.y, s.y + s.h), d = Math.hypot(dx, dy);
+      if (d >= r) return;
+      n = d > 0 ? { nx: dx / d, ny: dy / d, depth: r - d } : { nx: 0, ny: -1, depth: b.y - s.y + r };
+    }
+    if (!n) return;
+    const into = -((b.vx - (s.vx ?? 0)) * n.nx + (b.vy - (s.vy ?? 0)) * n.ny);
+    if (wall >= 0 && into > 90) {
+      if (this.walls[wall] <= 0) return;   // already broken this tick
+      this.hurtWall(wall, 999);
+      b.vx *= 0.8; b.vy *= 0.8;
+      return;
+    }
+    b.x += n.nx * n.depth;
+    b.y += n.ny * n.depth;
+    if (into <= 0) return;
+    const back = into * (into > 160 ? 1.35 : 1);
+    b.vx += back * n.nx;
+    b.vy += back * n.ny;
+    if (into > 260 && b.slamT <= 0) {
+      b.slamT = 0.2;
+      this.fxAdd({ k: 'slam', x: b.x - n.nx * r, y: b.y - n.ny * r, d: Math.round(into) });
+    }
+    if (n.ny < -0.5) b.vx += ((s.vx ?? 0) - b.vx) * 0.0012;   // rolls a long way
+  }
+
   touchHazards() {
     for (const h of this.map.hazards) {
       if (h.type === 'fan') continue;
-      const at = hazardAt(h, this.roundTick);
+      const at = this.hazardPos(h), loose = this.balls[this.map.hazards.indexOf(h)]?.loose;
+      if (!at || (loose && Math.hypot(loose.vx, loose.vy) < 110)) continue;   // a ball at rest is harmless
+      const damage = loose ? h.looseDamage : h.damage;
       for (const p of this.players) {
         if (!p.alive || p.hazardT > 0) continue;
         let nx = 0, ny = -1;
@@ -504,8 +631,8 @@ export class Game {
           if (d > h.r + p.stats.size) continue;
           if (d > 0) { nx = dx / d; ny = dy / d; }
           if (h.type === 'ball') {   // carried along by the swing
-            const was = hazardAt(h, this.roundTick - 1);
-            nx += Math.sign(at.x - was.x) * 0.8;
+            const going = loose ? loose.vx : at.x - hazardAt(h, this.roundTick - 1).x;
+            nx += Math.sign(going) * 0.8;
           }
           p.vx = nx * h.knock;
           p.vy = ny * h.knock * 0.8 - 160;
@@ -514,9 +641,10 @@ export class Game {
           p.vy = -h.knock;
         }
         p.rising = false;            // releasing jump must not cancel the launch
-        p.hazardT = h.damage ? 0.45 : 0.12;
-        this.fxAdd({ k: h.damage ? 'hurt' : 'bump', x: p.x - nx * p.stats.size, y: p.y - ny * p.stats.size, i: p.id, d: h.damage });
-        this.damage(p, h.damage);
+        p.hazardT = damage ? 0.45 : 0.12;
+        if (damage && this.phase === 'fight' && p.shieldT <= 0) p.tally.hazards++;
+        this.fxAdd({ k: damage ? 'hurt' : 'bump', x: p.x - nx * p.stats.size, y: p.y - ny * p.stats.size, i: p.id, d: damage });
+        this.damage(p, damage);
       }
     }
   }
@@ -534,6 +662,15 @@ export class Game {
         this.chains[i][c] = Math.max(0, this.chains[i][c] - amount);
         if (this.chains[i][c] === 0) this.snapChain(i, c, l);
       });
+    });
+    this.balls.forEach((ball, i) => {
+      if (!ball || ball.loose) return;
+      const h = this.map.hazards[i], at = hazardAt(h, this.roundTick), dx = at.x - h.x, dy = at.y - h.y;
+      const f = clamp(((x - h.x) * dx + (y - h.y) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+      if (Math.hypot(h.x + dx * f - x, h.y + dy * f - y) >= reach) return;
+      any = true;
+      ball.hp -= amount;
+      if (ball.hp <= 0) this.releaseBall(i);
     });
     return any;
   }
@@ -636,6 +773,7 @@ export class Game {
     const b = this.map.buttons[i], since = (n) => this.pressed[n] < 0 ? Infinity : (this.roundTick - this.pressed[n]) * TICK;
     if (since(i) < b.cooldown) return false;
     if (b.does === 'drop') return this.chains[b.target].some((hp) => hp > 0);
+    if (b.does === 'release') return !this.balls[b.target].loose;
     // Several buttons can share a platform; wait until it is home again.
     return b.does !== 'move' || this.map.movers[b.target].buttons.every((n) => since(n) > cycleOf(this.map.movers[b.target]));
   }
@@ -658,6 +796,14 @@ export class Game {
   press_drop(b) {
     this.chains[b.target].forEach((hp, c) => { if (hp > 0) this.snapChain(b.target, c, chainLine(this.map, b.target, c, this.solids)); });
   }
+  press_wind(b) {
+    for (const i of b.target) {
+      const f = this.map.hazards[i], from = windAt({ ...f, pulse: 0 }, this.roundTick, this.turns[i]);
+      this.turns[i] = { at: this.roundTick, from, to: f.lasts || from > 0 ? -1 : 1 };
+    }
+    this.fxAdd({ k: 'whoosh' });
+  }
+  press_release(b) { this.releaseBall(b.target); }
   press_barrels(b, p) { b.at.forEach((x, i) => this.later(0.3 + i * 0.25, () => this.addBarrel(x, -60, p.id))); }
   press_cannon(b, p) {
     const angle = Math.atan2(b.to[1] - b.from[1], b.to[0] - b.from[0]);
@@ -679,7 +825,8 @@ export class Game {
     for (let i = 0; i < s.pellets; i++) {
       const fan = s.pellets > 1 ? (i / (s.pellets - 1) - 0.5) * s.spread : 0;
       const jitter = (this.random() - 0.5) * s.spread * 0.4;
-      this.spawnBullet(p, p.aim + fan + jitter);
+      const b = this.spawnBullet(p, p.aim + fan + jitter);
+      if (b && this.phase === 'fight') { b.shooter = p.id; p.tally.fired++; }   // `shooter` survives being reflected
     }
     const recoil = clamp(Math.min(260, s.damage * 1.1) * s.recoil, 0, 950);
     p.vx -= Math.cos(p.aim) * recoil;
@@ -729,6 +876,12 @@ export class Game {
     if (b.dead) return;
     b.age += dt;
     b.vy += b.g * dt;
+    for (const f of this.fans) {   // wind bends shots, up to twice its own speed
+      if (b.x < f.x || b.x > f.x + f.w || b.y < f.y || b.y > f.y + f.h) continue;
+      const [wx, wy] = f.blow;
+      if (b.vx * Math.sign(wx) < Math.abs(wx) * 2) b.vx += wx * 3.5 * dt;
+      if (b.vy * Math.sign(wy) < Math.abs(wy) * 2) b.vy += wy * 3.5 * dt;
+    }
     if (b.homing) this.steer(b, dt);
     this.run(b.hooks, 'onBulletTick', { bullet: b, player: this.player(b.owner), dt });
     if (b.dead) return;
@@ -860,6 +1013,11 @@ export class Game {
           return;
         }
         const attacker = this.player(b.owner);
+        if (this.phase === 'fight') {
+          if (b.owner === p.id) p.tally.selfHits++;
+          else if (b.shooter === p.id) p.tally.returned++;
+          else if (b.shooter === b.owner && attacker) attacker.tally.hits++;
+        }
         const blocked = p.shieldT > 0, wasSlowed = p.slowT > 0;
         const dmg = this.bulletDamage(b) * (blocked ? 0.5 : 1);
         const speed = Math.hypot(b.vx, b.vy) || 1;
@@ -890,8 +1048,16 @@ export class Game {
     this.run(p.hooks, 'onShield', { player: p });
   }
 
+  /** Count a shield raised by hand the first time it stops something. */
+  shieldWorked(p) {
+    if (!p.shieldIdle || p.shieldT <= 0) return;
+    p.shieldIdle = false;
+    p.tally.useful++;
+  }
+
   /** Reverse the shot. Gravity is symmetric, so it retraces its arc to the shooter. */
   reflect(b, p) {
+    this.shieldWorked(p);
     if (b.shieldBounces >= this.rules.maxShieldBounces) {   // no endless rallies between two shields
       b.dead = true;
       this.fxAdd({ k: 'tick', x: b.x, y: b.y, c: b.color });
@@ -917,8 +1083,10 @@ export class Game {
 
   damage(p, amount, attacker = null, { pierceShield = false, quiet = false, lifesteal = 0 } = {}) {
     if (!p.alive || this.phase !== 'fight' || !(amount > 0)) return 0;
-    if (p.sunT > 0 || (p.shieldT > 0 && !pierceShield)) return 0;
+    if (p.sunT > 0 || (p.shieldT > 0 && !pierceShield)) { this.shieldWorked(p); return 0; }
     const dealt = Math.min(p.hp, amount);
+    if (attacker === p) p.tally.selfDamage += dealt;
+    else if (attacker) attacker.tally.dealt += dealt;
     p.hp -= amount;
     if (attacker?.alive && attacker !== p && lifesteal) this.heal(attacker, dealt * lifesteal);
     if (!quiet) this.run(p.hooks, 'onHurt', { player: p, attacker, damage: dealt });
@@ -934,6 +1102,10 @@ export class Game {
     }
     p.hp = 0;
     p.alive = false;
+    p.tally.deaths++;
+    if (attacker === p) p.tally.suicides++;
+    p.tally.quickest = Math.min(p.tally.quickest, this.roundTick * TICK);
+    if (this.players.every((o) => o === p || !o.active || o.alive)) p.tally.firstOut++;
     this.fxAdd({ k: 'die', x: p.x, y: p.y, i: p.id });
     this.run(p.hooks, 'onDeath', { player: p, attacker });
     if (attacker && attacker !== p) this.run(attacker.hooks, 'onKill', { player: attacker, victim: p });
@@ -957,7 +1129,8 @@ export class Game {
     for (const p of this.players) {
       if (!p.alive || (p === owner && !everyone) || p === except) continue;
       const dx = p.x - x, dy = p.y - y, d = Math.hypot(dx, dy);
-      if (d > radius + p.stats.size || p.shieldT > 0) continue;
+      if (d > radius + p.stats.size) continue;
+      if (p.shieldT > 0) { this.shieldWorked(p); continue; }
       const f = 1 - 0.6 * clamp(d / radius, 0, 1), k = knock / (1 + p.stats.poise);
       p.vx += (dx / (d || 1)) * 380 * k * f;
       p.vy += (dy / (d || 1)) * 300 * k * f - 120 * k;
@@ -983,7 +1156,7 @@ export class Game {
     const r = p.stats.size, from = { x: p.x, y: p.y };
     for (let d = distance; d > 0; d -= 10) {
       const x = clamp(from.x + Math.cos(angle) * d, r, WORLD.w - r);
-      const y = Math.min(from.y + Math.sin(angle) * d, this.pitY - r);
+      const y = clamp(from.y + Math.sin(angle) * d, r, this.pitY - r);
       if (this.solids.some((s) => boxHits(x, y, r, s))) continue;
       p.on = -1; p.x = x; p.y = y; p.vy = Math.min(p.vy, 0);
       break;
@@ -1005,6 +1178,9 @@ export class Game {
       t: 'snap', k: this.tickNo, ph: this.phase, T: round1(this.phaseT),
       rt: this.roundTick, br: this.broke, ch: this.chains.map((c) => c.map((hp) => Math.ceil(hp))),
       wl: this.walls.map(Math.ceil), wb: this.smashed, bt: this.pressed,
+      tu: this.turns,
+      // chain health while it swings, then where the loose ball is, then nothing
+      wr: this.balls.map((q) => !q ? 0 : q.gone ? [0] : q.loose ? [0, round1(q.loose.x), round1(q.loose.y)] : [Math.ceil(q.hp)]),
       bl: this.barrels.map((b) => [b.id, round1(b.x), round1(b.y), b.fuse || b.rocket ? 1 : 0]),
       sd: this.phase === 'fight' && this.pitY < WORLD.h ? 1 : 0,
       p: this.players.filter((p) => p.active).map((p) => ({
@@ -1029,6 +1205,7 @@ export class Game {
       t: 'state', phase: this.phase, round: this.roundNo, winner: this.lastWinner,
       toWin: this.rules.roundsToWin, picks: this.rules.picksPerRound, pitAfter: this.rules.suddenDeathAfter,
       map: this.map, mythics: this.mythics, intro: this.phase === 'intro' ? this.intro : null,
+      report: this.phase === 'matchEnd' ? this.report : null,
       players: this.players.map((p) => ({
         id: p.id, name: p.name, bot: p.bot, color: p.color, face: p.face, wins: p.wins, cards: p.cards,
         picking: !!p.offers, picksLeft: p.offers ? p.picksLeft : 0, active: p.active, stats: p.stats,

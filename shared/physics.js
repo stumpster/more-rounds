@@ -12,6 +12,7 @@ const MAX_FALL = 1400;
 const WALL_SLIDE = 170;
 const GLIDE_FALL = 130;
 const PIT_BOUNCE = 1250;
+const ROOF_BOUNCE = 750;
 const LAUNCH = 600;          // platforms rising faster than this throw you
 const EPS = 0.001;
 
@@ -21,7 +22,7 @@ export function newBody(x = 0, y = 0) {
     x, y, vx: 0, vy: 0,
     coyote: 0, wallT: 0, wallDir: 0, airJumps: 0,
     jumpBuf: 0, jumpHeld: false, rising: false,
-    slowT: 0, slowAmt: 0, frozenT: 0, flyT: 0, fell: false,
+    slowT: 0, slowAmt: 0, frozenT: 0, flyT: 0, fell: false, bonked: false,
     iceT: 0, floatT: 0, pushT: 0, pushX: 0, pushY: 0,   // sliding, weightless, or driven at a velocity
     on: -1, onX: 0, onY: 0,      // solid underfoot, and where it was when we last looked
                                  // (on a hanging platform: where we are, in its own frame)
@@ -266,6 +267,16 @@ export function stepPlayer(p, bits, st, solids, fans = [], pitY = WORLD.h) {
       }
     }
   } else p.wallT = 0;
+
+  // The roof throws you back down, and puts a stop to whatever was lifting you.
+  p.bonked = p.y < r;
+  if (p.bonked) {
+    if (!solids.some((s) => boxHits(p.x, r, r, s))) p.y = r;
+    p.on = -1;
+    p.vy = ROOF_BOUNCE;
+    p.rising = false;
+    p.floatT = p.pushT = 0;
+  }
 
   // The pit throws you back out. The server charges HP when it sees `fell`.
   const deep = pitY < WORLD.h ? pitY : WORLD.h + r;   // off screen normally, at the surface once it rises

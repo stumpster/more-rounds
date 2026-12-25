@@ -25,6 +25,8 @@ Open http://localhost:3000, create a room, and share the invite link. Rooms hold
 | M | Mute everything |
 | N | Music on or off |
 
+Touching the top of the screen hurts and throws you back down, like the pit does in reverse. A shield blocks the damage but not the shove.
+
 ## Mods
 
 Put a `.js` file in `mods/` and restart the server. Only the host needs it. Mods run as normal Node code with full access to the host's machine, so only install ones you trust. `mods/example-mod.js` is a working example, and the built-in cards in `content/cards.js` use the same api.
@@ -68,10 +70,11 @@ hanging: [{ x: 660, y: 500, w: 280, h: 24, chainHp: 100 }],   // swings from the
 // add `on: 0` to hang a platform from hanging[0] instead of the ceiling; it swings and falls with it
 hazards: [
   { type: 'saw', x: 200, y: 780, to: [560, 780], seconds: 5 },
-  { type: 'ball', x: 800, y: -50, length: 500, swing: 0.95, seconds: 4 },   // x, y is the pivot
+  { type: 'ball', x: 800, y: -50, length: 500, swing: 0.95, seconds: 4, chainHp: 100 },   // x, y is the pivot; shoot the chain and it comes loose
   { type: 'spikes', x: 480, y: 822, w: 640 },
   { type: 'bumper', x: 520, y: 480 },
-  { type: 'fan', x: 325, y: 300, w: 220, h: 600, blow: [0, -560] },         // wind speed, x and y
+  { type: 'fan', x: 325, y: 300, w: 220, h: 600, blow: [0, -560] },         // wind speed, x and y; bends shots too
+  { type: 'fan', x: 330, y: 220, w: 940, h: 270, blow: [300, 0], pulse: 6 },    // gusts that come and go every 6s
 ],
 ```
 
@@ -83,6 +86,8 @@ barrels: [{ x: 800, y: 760 }],                         // hurt everyone nearby, 
 buttons: [                                             // y is the floor; any player touching it sets it off
   { x: 340, y: 790, does: 'move', target: 0 },         // movers[0], which needs mode: 'triggered'
   { x: 772, y: 520, does: 'drop', target: 0 },         // cuts every chain of hanging[0]
+  { x: 336, y: 560, does: 'wind', target: 0 },         // reverses hazards[0], which must be a fan; give the fan `lasts: 4` to make it temporary
+  { x: 480, y: 600, does: 'release', target: 0 },      // cuts hazards[0] loose, which must be a ball
   { x: 140, y: 510, does: 'barrels', at: [480, 800] }, // drops barrels from the sky
   { x: 160, y: 420, does: 'cannon', from: [110, 505], to: [1200, 535], shots: 6 },
 ],
@@ -122,5 +127,5 @@ Useful `game` methods: `damage`, `heal`, `blast`, `spawnBullet`, `teleport`, `sw
 - `server/game.js`: match rules and combat, no networking
 - `server/index.js`: web server, rooms, WebSockets
 - `public/`: browser client (`faces.js`, `intro.js` and `music.js` are self-contained)
-- `content/cast.js`: nicknames for the intro
+- `content/cast.js`: nicknames for the intro; `content/roasts.js`: end-of-match roasts
 - `npm test`: simulation tests and a two-client network test

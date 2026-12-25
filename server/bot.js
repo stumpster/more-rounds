@@ -1,5 +1,4 @@
 import { BTN, WORLD } from '../shared/physics.js';
-import { hazardAt } from '../shared/world.js';
 
 /** Low-arc launch angle that lands on (dx, dy), or null if out of range. */
 export function aimArc(dx, dy, v, g) {
@@ -138,7 +137,8 @@ export function botInput(game, p) {
   // Hop over hazards in the way, but stop short of a long bed of spikes.
   for (const h of game.map.hazards) {
     if (!h.damage) continue;
-    const at = hazardAt(h, game.roundTick + 8);
+    const at = game.hazardPos(h, 8);
+    if (!at) continue;
     const x = h.r ? at.x : clamp(p.x, h.x, h.x + h.w);
     if (Math.hypot(x - p.x, at.y - p.y) > (h.r ?? 0) + r + 50) continue;
     if (grounded && h.w > 150 && x !== p.x && dir === Math.sign(x - p.x)) dir = 0;
@@ -148,6 +148,7 @@ export function botInput(game, p) {
   let bits = 0;
   if (dir < 0) bits |= BTN.LEFT;
   if (dir > 0) bits |= BTN.RIGHT;
+  if (!grounded && p.y < 170) jump = false;   // mind the roof
   // Hold a jump while rising. Falling, press again only if it can do something
   // now, or the press would be saved up and fire on landing.
   const midair = p.airJumps > 0 || p.wallT > 0;
