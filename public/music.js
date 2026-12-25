@@ -109,13 +109,40 @@ export function playStep(ctx, out, step, t, level, track = 0) {
 // ---------- live playback ----------
 
 let track = 0, nextTrack = 0;
-let ctx = null, bus = null, step = 0, nextAt = 0, target = 0, level = 0;
+let ctx = null, bus = null, voices = null, step = 0, nextAt = 0, target = 0, level = 0;
 export let musicOn = localStorage.getItem('music') !== '0';
 
 /** Pick the track for a round. It changes at the next bar line. */
 export const setTrack = (round) => { nextTrack = Math.max(0, round) % TRACKS.length; };
 export const setLevel = (v) => { target = v; };
-export function setAudible(on) { bus?.gain.setTargetAtTime(on && musicOn ? 0.5 : 0, ctx.currentTime, 0.08); }
+let wanted = false, playing = false;   // sound switched on; this window is in a room
+export function setAudible(on) { wanted = on; mix(); }
+/** Music only plays while connected to a room. */
+export function setPlaying(on) { playing = on; if (on) claim(); else release(); mix(); }
+
+// Several windows of the game on one computer must not play over each other, so
+// they share one slot: the window used last has it.
+const SLOT = 'musicWindow', me = Math.random().toString(36).slice(2);
+const claim = () => { if (playing && !document.hidden) localStorage.setItem(SLOT, me); };
+const release = () => { if (localStorage.getItem(SLOT) === me) localStorage.removeItem(SLOT); };
+function ours() {
+  if (!playing || document.hidden) return false;
+  if (!localStorage.getItem(SLOT)) claim();   // whoever had it has gone
+  return localStorage.getItem(SLOT) === me;
+}
+let gain = -1;
+function mix() {
+  const v = wanted && musicOn && ours() ? 0.5 : 0;
+  if (!ctx || v === gain) return;
+  gain = v;
+  bus.gain.setTargetAtTime(v, ctx.currentTime, 0.05);
+}
+/** Each track gets its own channel, so notes still ringing from the last one can be cut. */
+function newVoices(t) {
+  voices?.gain.setTargetAtTime(0, t, 0.02);
+  voices = ctx.createGain();
+  voices.connect(bus);
+}
 export function toggleMusic(muted) {
   musicOn = !musicOn;
   localStorage.setItem('music', musicOn ? '1' : '0');
@@ -129,15 +156,20 @@ export function startMusic(context, muted) {
   bus.gain.value = 0;
   const glue = ctx.createDynamicsCompressor();
   bus.connect(glue).connect(ctx.destination);
+  newVoices(0);
   setAudible(!muted);
+  for (const e of ['focus', 'pointerdown', 'keydown']) addEventListener(e, claim);
+  addEventListener('pagehide', release);
+  document.addEventListener('visibilitychange', () => (document.hidden ? release() : claim()));
   setInterval(() => {
-    if (ctx.state !== 'running' || document.hidden) return;
+    mix();
+    if (ctx.state !== 'running' || !ours()) return;
     // Tension builds within a second or two and drains slowly.
     level += (target - level) * (target > level ? 0.045 : 0.018);
     if (nextAt < ctx.currentTime) nextAt = ctx.currentTime + 0.05;   // first run, or back from a hidden tab
     while (nextAt < ctx.currentTime + 0.15) {
-      if (step % 16 === 0 && nextTrack !== track) { track = nextTrack; step = 0; }
-      if (musicOn) playStep(ctx, bus, step, nextAt, level, track);
+      if (step % 16 === 0 && nextTrack !== track) { track = nextTrack; step = 0; newVoices(nextAt); }
+      if (musicOn) playStep(ctx, voices, step, nextAt, level, track);
       nextAt += stepSeconds(level, track);
       step++;
     }

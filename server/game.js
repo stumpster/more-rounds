@@ -369,7 +369,7 @@ export class Game {
       }
       case 'roundEnd':
         if (!expired) break;
-        if (this.player(this.lastWinner)?.wins >= this.rules.roundsToWin) this.setPhase('matchEnd', 10);
+        if (this.player(this.lastWinner)?.wins >= this.rules.roundsToWin) this.setPhase('matchEnd', this.rules.matchEndSeconds);
         else this.startPicks();
         break;
       case 'pick': {
